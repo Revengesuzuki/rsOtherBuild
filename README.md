@@ -1,0 +1,126 @@
+# rsOtherBuild
+
+*Your C++ tests pass. Do they pass when the compiler makes another legal choice?*
+
+```cpp
+char c;
+while ((c = fgetc(f)) != EOF) { /* ... */ }
+```
+
+On an ordinary PC this loop ends. On ARM Linux, where plain `char` is unsigned, it never does. The C++ standard allows both. A test suite that only ever runs with one compiler, on one kind of machine, has no way to notice.
+
+rsOtherBuild takes a CMake project and builds it again under six other settings. It runs the CTest suite you already have in each build, and names the tests that pass normally and break under one of them:
+
+```console
+$ rsotherbuild demo
+Normal build with g++ (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0: 2 tests pass twice.
+
+  dirty-heap      no difference in 2 tests
+  unsigned-char   1 test hangs only here
+  stack-pattern   no difference in 2 tests
+  fused-math      no difference in 2 tests
+  other-compiler  no difference in 2 tests
+  reverse-init    no difference in 2 tests
+
+read_settings hangs with unsigned-char
+  normal build: passed 3 of 3, up to 0.0 s
+  unsigned-char: stopped after 30 s, 3 of 3
+  run it again: ctest --test-dir /tmp/t/rsotherbuild-work/unsigned-char -j 1 --timeout 30 -R '^read_settings$' --output-on-failure
+  what was changed: compiler flags -funsigned-char
+
+1 difference found.
+```
+
+You don't change your tests or link anything into them.
+
+## Where it runs
+
+Linux on x86-64 with glibc. It does not build on Windows, macOS or ARM.
+
+You need CMake 3.21 or newer, a C++20 compiler to build the tool, and GCC or Clang for your project. Two settings need more: `other-compiler` wants both GCC and Clang, and `reverse-init` wants LLD. Without them those two are listed as not available and the rest still runs.
+
+It was developed with GCC 13.3, Clang 18.1, LLD 18 and CMake 3.31 on Ubuntu 24.04.
+
+## Build and run
+
+```sh
+cmake -S . -B build
+cmake --build build
+./build/rsotherbuild path/to/project
+```
+
+Arguments for your project's own CMake go after `--`:
+
+```sh
+rsotherbuild path/to/project -- -DMYLIB_TESTS=ON
+```
+
+Builds go to `rsotherbuild-work` in the current folder. Trees with nothing to look at are deleted at the end. The tool does not write to your source folder, though your own CMake files and tests might.
+
+`rsotherbuild --help` lists the other options, among them `--only`, `--skip`, `--json` and `--test-timeout`.
+
+Expect it to take a while. Every setting except `dirty-heap` is a full build.
+
+## The six settings
+
+| Name | What changes | What it tends to catch |
+|---|---|---|
+| `dirty-heap` | glibc fills new memory with a byte that is not zero | reading memory from `malloc` before writing to it |
+| `unsigned-char` | `-funsigned-char` | `char` compared with `EOF` or used for small negative numbers |
+| `stack-pattern` | `-ftrivial-auto-var-init=pattern` | local variables and members nobody set |
+| `fused-math` | `-march=x86-64-v3 -ffp-contract=fast` | exact comparisons of floating point results |
+| `other-compiler` | Clang for GCC, or GCC for Clang | reliance on the order in which arguments are evaluated |
+| `reverse-init` | LLD with `--shuffle-sections=.init_array*=-1` | a global that needs another file's global to be ready |
+
+`dirty-heap` and `stack-pattern` don't stand for a different platform. They make reads of unset memory visible, and such a read is a mistake everywhere.
+
+If a test fails with `fused-math`, one more build with the same CPU flags and no fusing tells you which of the two is behind it.
+
+## What counts
+
+The normal build runs its tests twice, and only tests that pass both times are compared. When one of them fails under a setting, it runs three more times on its own in both builds. It is reported if it passes every time in one and fails every time in the other.
+
+A test that finishes quickly and then runs into the time limit under a setting is reported as a hang. If it was already slow, it is listed but not counted. So is a test whose repeats disagree.
+
+Whatever kept a test from being checked is spelled out:
+
+| In the list | Meaning |
+|---|---|
+| not applied | your project sets a flag later on the command line that cancels ours, for instance `-fsigned-char` |
+| applied to 20 of 64 source files | the same, for some files only |
+| same as normal | the normal build already behaves this way |
+| did not configure, did not build | comes with the first error |
+| not available | a compiler, LLD or a CPU feature is missing |
+
+Exit codes: `0` nothing found, `1` at least one difference, `2` the check could not run. With `--strict` the code is `3` if nothing was found but something went unchecked.
+
+A difference is not always a bug in your program. The test itself may be too strict or lean on the same assumption.
+
+## GitHub Action
+
+```yaml
+runs-on: ubuntu-24.04
+steps:
+  - uses: actions/checkout@v4
+  - uses: Revengesuzuki/rsOtherBuild@main
+    with:
+      cmake-args: |
+        -DMYLIB_TESTS=ON
+```
+
+The job fails if there is a finding, and the result appears in the job summary. The inputs `source`, `only`, `skip` and `options` match the command line, and the outputs are `findings` and `report`, the path of the JSON file.
+
+## What it can't see
+
+- Code your tests don't run.
+- Libraries that are already compiled. Only code built by your CMake project changes. If such a library passes `char` values back and forth, `unsigned-char` can break a test that is fine on a real ARM system.
+- Flags inside the source, such as `#pragma` lines and function attributes.
+- Which of the many differences between GCC and Clang made a test fail.
+
+Tests that share files should not run at the same time, so the tool runs one test at a time unless you pass `--test-jobs`.
+
+[PLAN.md](PLAN.md) has the measurements behind these choices and their limits.
+
+## License
+
+GPL-3.0-or-later, with the attribution terms in [NOTICE](NOTICE).

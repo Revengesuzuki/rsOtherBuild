@@ -1,0 +1,68 @@
+# Plan
+
+rsOtherBuild builds a CMake project several times, each time with one compiler choice changed, and runs the project's own CTest suite in every build. It reports tests that pass in the normal build and fail under one of the other choices, together with the name of that choice.
+
+First release target: 10 January 2027. Final release: 23 January 2027.
+
+## What changes between builds
+
+| Setting | What it does | Needs a rebuild |
+|---|---|---|
+| `dirty-heap` | glibc fills memory from `malloc` with a byte that is not zero | no |
+| `unsigned-char` | plain `char` is unsigned, as on ARM Linux | yes |
+| `stack-pattern` | local variables without an initial value hold a pattern | yes |
+| `fused-math` | `a*b+c` may be computed with a single rounding | yes |
+| `other-compiler` | Clang in place of GCC, or GCC in place of Clang | yes |
+| `reverse-init` | globals in different source files are set up in the opposite order | yes |
+
+The standard leaves four of these to the compiler: the sign of `char`, fused arithmetic, the order in which arguments are evaluated, and the order in which globals in different files are set up. The two memory settings expose reads of memory nobody wrote, which the standard does not allow in the first place.
+
+`-O0` and `-O3` are left out. In the trial they produced two differences, and both were false: one slow test hit the time limit and one test was unsteady.
+
+## Rules for a finding
+
+1. The normal build runs its tests twice. A test that does not pass both times is left out of the comparison and listed.
+2. A test that differs under a setting is run three more times, alone, in both builds. It counts only if the normal build passes every time and the other build fails every time.
+3. A test that finishes quickly in the normal build and runs into the time limit every time under a setting is reported as a hang. A test that was already slow is reported as too slow, which is not a finding.
+4. If the project's own flags come later on the command line and cancel a setting, the setting is reported as not applied.
+5. A setting that does not configure or build is reported as such, with the first error.
+6. Anything that was not checked is never called passed.
+
+The exit code is 1 when there is at least one finding.
+
+## The trial behind this plan
+
+Measured on 25 December 2026 with a throwaway script, on x86-64 Linux with GCC 13.3 and Clang 18.1.
+
+- 118 open source projects, 3,620 tests that passed in the normal build.
+- 26 projects were picked by hand, 92 by a fixed search rule. The last 52 of those were numerical projects with no ARM job in their CI. Their lists were fixed before the first finding.
+- 3 projects had a real problem in their current version. Each one was traced to a cause, and the failing tests passed once that cause was taken away. All three came from the last group of 52.
+- One problem was in library code. The other two were in tests.
+- 3 false alarms, all among the first 66 projects: the two from `-O0` above, and one build failure caused by the script passing flags through the wrong CMake variable.
+- Building and testing every setting took 6.4 times as long as one normal build and test run.
+
+The projects and their problems are not named here. Their owners have not been told yet.
+
+### What the trial does not show
+
+- Most candidates could not be used. In the last group, 113 of 169 listed projects failed to configure, were too slow, or had no passing test, and 3 were not reached.
+- 3 out of 52 is a small number. The true rate for similar projects could be well below or above it.
+- The first 66 projects were tested without a check that the project had not cancelled a setting. A later check found several where a setting reached only some files, and one where Clang was not used at all.
+- Only x86-64 Linux was measured. Two of the three problems were also reproduced in an ARM build under emulation.
+
+## Decisions
+
+- Linux on x86-64 with glibc only in the first release. The tool stops with a message elsewhere.
+- Flags go through `CMAKE_C_FLAGS` and `CMAKE_CXX_FLAGS`, so that the project's own compiler checks see them. If the project overwrites those variables, the per-configuration variables are tried.
+- The default build is `-O2` without `NDEBUG`, so that tests built on `assert` still check something.
+- When `fused-math` fails, a control build with the same CPU flags but no fusing decides which of the two is to blame.
+- If the normal build already behaves the way a setting asks for, the setting is reported as no different from the normal build.
+- No server, no paid service, no telemetry.
+
+## Schedule
+
+| Until | Work |
+|---|---|
+| 10 January | command line tool and GitHub Action working on Linux |
+| 20 January | improvements, a short macOS trial |
+| 21 to 23 January | checks and bug fixes only, then the final release |

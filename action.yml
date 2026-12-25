@@ -1,0 +1,63 @@
+name: rsOtherBuild
+description: Runs a CMake project's tests under other legal compiler choices and lists the ones that fail only there.
+inputs:
+  source:
+    description: Folder with the project's CMakeLists.txt
+    default: .
+  cmake-args:
+    description: Arguments for the project's cmake, one per line
+    default: ""
+  only:
+    description: Settings to check, separated by spaces. Empty means all.
+    default: ""
+  skip:
+    description: Settings to leave out, separated by spaces
+    default: ""
+  options:
+    description: Other rsotherbuild options, one per line
+    default: ""
+outputs:
+  findings:
+    description: Number of tests that fail only under another setting, counted once per setting
+    value: ${{ steps.check.outputs.findings }}
+  report:
+    description: Path of the JSON report
+    value: ${{ steps.check.outputs.report }}
+runs:
+  using: composite
+  steps:
+    - name: Build rsOtherBuild
+      shell: bash
+      run: |
+        set -euo pipefail
+        if [ "$RUNNER_OS" != Linux ] || [ "$RUNNER_ARCH" != X64 ]; then
+          echo "::error::rsOtherBuild only runs on Linux on x86-64."
+          exit 2
+        fi
+        env -u CXXFLAGS -u CFLAGS -u LDFLAGS cmake -S "$GITHUB_ACTION_PATH" -B "$RUNNER_TEMP/rsotherbuild" -DBUILD_TESTING=OFF > "$RUNNER_TEMP/rsotherbuild.log" 2>&1 \
+          && cmake --build "$RUNNER_TEMP/rsotherbuild" -j "$(nproc)" >> "$RUNNER_TEMP/rsotherbuild.log" 2>&1 \
+          || { cat "$RUNNER_TEMP/rsotherbuild.log"; exit 2; }
+    - name: Check
+      id: check
+      shell: bash
+      env:
+        SOURCE: ${{ inputs.source }}
+        CMAKE_ARGS: ${{ inputs.cmake-args }}
+        ONLY: ${{ inputs.only }}
+        SKIP: ${{ inputs.skip }}
+        OPTIONS: ${{ inputs.options }}
+      run: |
+        set -uo pipefail
+        args=() cmake_args=()
+        for s in $ONLY; do args+=(--only "$s"); done
+        for s in $SKIP; do args+=(--skip "$s"); done
+        while IFS= read -r line; do [ -n "$line" ] && args+=("$line"); done <<< "$OPTIONS"
+        while IFS= read -r line; do [ -n "$line" ] && cmake_args+=("$line"); done <<< "$CMAKE_ARGS"
+        report="$RUNNER_TEMP/rsotherbuild.json"
+        rm -f "$report"
+        code=0
+        "$RUNNER_TEMP/rsotherbuild/rsotherbuild" "$SOURCE" --work "$RUNNER_TEMP/rsotherbuild-work" --json "$report" --markdown "$GITHUB_STEP_SUMMARY" "${args[@]}" -- "${cmake_args[@]}" || code=$?
+        echo "report=$report" >> "$GITHUB_OUTPUT"
+        findings=$(sed -n 's/^  "findings": \([0-9]*\),$/\1/p' "$report" 2>/dev/null | head -n 1)
+        echo "findings=$findings" >> "$GITHUB_OUTPUT"
+        exit "$code"
