@@ -155,6 +155,12 @@ static const std::map<std::string, std::function<void()>> cases = {
         g = check("all_failing", only_char);
         EXPECT_EQ(g.code, 2);
         EXPECT(g.text.find("nothing to compare") != std::string::npos);
+        // the same broken file is not held against the setting
+        g = check("never_builds", only_char);
+        EXPECT_EQ(g.code, 0);
+        EXPECT_EQ(g.status("unsigned-char"), "no difference");
+        EXPECT(g.json["normal"]["build_error"].string.find("syntax_error.cpp") != std::string::npos);
+        EXPECT(!g.json["complete"].boolean);
         g = check("no such case", only_char);
         EXPECT_EQ(g.code, 2);
         EXPECT(g.text.find("does not configure") != std::string::npos);
