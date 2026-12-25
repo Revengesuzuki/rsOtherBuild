@@ -1,0 +1,105 @@
+#include "tree.h"
+
+#include <cctype>
+#include <stdexcept>
+
+#include "process.h"
+#include "text.h"
+
+namespace fs = std::filesystem;
+
+namespace rsob {
+
+std::vector<std::string> Tree::configure_command() const {
+    std::vector<std::string> c = {"cmake", "-S", source.string(), "-B", dir.string(), "-G", generator,
+                                  "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON", "-DBUILD_TESTING=ON"};
+    std::string own_type;
+    for (const auto& a : cmake_args)
+        if (a.rfind("-DCMAKE_BUILD_TYPE", 0) == 0 && a.find('=') != a.npos) own_type = a.substr(a.find('=') + 1);
+    std::string type = "RELWITHDEBINFO", c_opt = "-O2", cxx_opt = "-O2";
+    if (own_type.empty()) {
+        // no NDEBUG here, or tests built on assert would check nothing
+        c.push_back("-DCMAKE_BUILD_TYPE=RelWithDebInfo");
+    } else {
+        type.clear();
+        for (char ch : own_type) type += static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+        c_opt = cache(normal_dir, "CMAKE_C_FLAGS_" + type);
+        cxx_opt = cache(normal_dir, "CMAKE_CXX_FLAGS_" + type);
+    }
+    if (own_type.empty() || !config_flags.empty()) {
+        std::string extra = config_flags.empty() ? "" : " " + join(config_flags, " ");
+        c.push_back("-DCMAKE_C_FLAGS_" + type + "=" + c_opt + extra);
+        c.push_back("-DCMAKE_CXX_FLAGS_" + type + "=" + cxx_opt + extra);
+    }
+    c.push_back("-DCMAKE_C_COMPILER=" + cc);
+    c.push_back("-DCMAKE_CXX_COMPILER=" + cxx);
+    if (!cflags.empty()) c.push_back("-DCMAKE_C_FLAGS=" + join(cflags, " "));
+    if (!cxxflags.empty()) c.push_back("-DCMAKE_CXX_FLAGS=" + join(cxxflags, " "));
+    if (!ldflags.empty())
+        for (const char* kind : {"EXE", "SHARED", "MODULE"}) c.push_back(std::string("-DCMAKE_") + kind + "_LINKER_FLAGS=" + join(ldflags, " "));
+    c.insert(c.end(), cmake_args.begin(), cmake_args.end());
+    return c;
+}
+
+std::vector<std::string> Tree::build_command() const {
+    // keep going, so that one broken file does not hide the other tests
+    std::vector<std::string> c = {"cmake", "--build", dir.string(), "-j", std::to_string(jobs), "--"};
+    if (generator == "Ninja") { c.push_back("-k"); c.push_back("0"); }
+    else c.push_back("-k");
+    return c;
+}
+
+bool Tree::configure() const { return run({configure_command(), {}, {}, log("configure"), build_timeout}).ok(); }
+bool Tree::build() const { return run({build_command(), {}, {}, log("build"), build_timeout}).ok(); }
+
+std::vector<std::string> Tree::test_command(double timeout, int test_jobs, const std::string& test) const {
+    std::vector<std::string> c = {"ctest", "--test-dir", dir.string(), "-j", std::to_string(test_jobs), "--timeout", std::to_string(static_cast<int>(timeout))};
+    if (!test.empty()) { c.push_back("-R"); c.push_back("^" + cmake_regex_escape(test) + "$"); }
+    return c;
+}
+
+std::optional<std::vector<TestResult>> Tree::run_tests(const Env& env, double timeout, int test_jobs, const std::string& test) const {
+    fs::path xml = logs / (name + ".junit.xml");
+    std::error_code ec;
+    fs::remove(xml, ec);
+    auto c = test_command(timeout, test_jobs, test);
+    c.push_back("--output-junit");
+    c.push_back(xml.string());
+    // ctest applies the limit per test; its own exit code only says that something failed
+    run({c, env, {}, log("test"), 0});
+    std::string text = read_file(xml);
+    if (text.empty()) return std::nullopt;
+    try {
+        return parse_junit(text);
+    } catch (const std::runtime_error&) {
+        return std::nullopt;
+    }
+}
+
+std::string Tree::cache(const fs::path& build_dir, const std::string& variable) {
+    for (const auto& line : split_lines(read_file(build_dir / "CMakeCache.txt"))) {
+        if (line.rfind(variable + ":", 0) != 0) continue;
+        size_t eq = line.find('=');
+        if (eq != std::string::npos) return line.substr(eq + 1);
+    }
+    return {};
+}
+
+std::string first_error(const std::string& log) {
+    auto lines = split_lines(log);
+    for (size_t i = 0; i < lines.size(); ++i) {
+        const std::string& l = lines[i];
+        if (l.rfind("CMake Error", 0) == 0) {
+            std::string text = trim(l);
+            // the reason is on the next lines, indented
+            for (size_t k = i + 1; k < lines.size() && k < i + 4; ++k)
+                if (std::string t = trim(lines[k]); !t.empty()) text += " " + t;
+            return printable(text.substr(0, 300));
+        }
+        for (const char* mark : {"error: ", "Error: ", "undefined reference", "undefined symbol", "cannot find -l"})
+            if (l.find(mark) != std::string::npos) return printable(trim(l).substr(0, 300));
+    }
+    return {};
+}
+
+}  // namespace rsob

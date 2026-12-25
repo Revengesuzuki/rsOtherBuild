@@ -1,0 +1,43 @@
+#pragma once
+#include <filesystem>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "junit.h"
+
+namespace rsob {
+
+// One build directory, driven through cmake and ctest.
+struct Tree {
+    std::filesystem::path source;
+    std::filesystem::path dir;
+    std::filesystem::path normal_dir;  // the normal build, whose cache has the default flags
+    std::filesystem::path logs;  // <logs>/<name>.configure.log and so on
+    std::string name;
+    std::string cc, cxx;
+    std::vector<std::string> cflags, cxxflags, ldflags;
+    std::vector<std::string> config_flags;  // second route, for projects that overwrite CMAKE_CXX_FLAGS
+    std::vector<std::string> cmake_args;
+    std::string generator;
+    int jobs = 1;
+    double build_timeout = 0;
+
+    std::vector<std::string> configure_command() const;
+    std::vector<std::string> build_command() const;
+    bool configure() const;
+    bool build() const;
+
+    using Env = std::vector<std::pair<std::string, std::string>>;
+    // Runs the whole suite, or only `test`. Empty when ctest left no readable result.
+    std::optional<std::vector<TestResult>> run_tests(const Env& env, double timeout, int test_jobs, const std::string& test = {}) const;
+    std::vector<std::string> test_command(double timeout, int test_jobs, const std::string& test) const;
+
+    std::filesystem::path log(const std::string& step) const { return logs / (name + "." + step + ".log"); }
+    static std::string cache(const std::filesystem::path& build_dir, const std::string& variable);
+};
+
+// The first compiler or CMake error in a log, on one line.
+std::string first_error(const std::string& log);
+
+}  // namespace rsob

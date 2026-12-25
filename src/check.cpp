@@ -1,0 +1,420 @@
+#include "check.h"
+
+#include <unistd.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cstdlib>
+#include <fstream>
+#include <map>
+#include <optional>
+#include <stdexcept>
+#include <thread>
+
+#include "process.h"
+#include "text.h"
+#include "tree.h"
+
+namespace fs = std::filesystem;
+
+namespace rsob {
+namespace {
+
+constexpr const char* marker = ".rsotherbuild";
+
+double now() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+
+std::string env_or(const char* name, const std::string& other = {}) {
+    const char* v = std::getenv(name);
+    return v && *v ? v : other;
+}
+
+bool is_clang(const std::string& cxx) { return capture({cxx, "--version"}).find("clang") != std::string::npos; }
+
+// Finds `name` or its highest numbered version, such as clang++-18.
+std::string find_versioned(const std::string& name) {
+    if (std::string p = find_program(name); !p.empty()) return p;
+    for (int v = 40; v >= 10; --v)
+        if (std::string p = find_program(name + "-" + std::to_string(v)); !p.empty()) return p;
+    return {};
+}
+
+// g++-13 -> gcc-13, clang++ -> clang
+std::string c_compiler_for(const std::string& cxx) {
+    fs::path p(cxx);
+    std::string n = p.filename().string();
+    if (size_t i = n.find("clang++"); i != n.npos) n.replace(i, 7, "clang");
+    else if (i = n.find("g++"); i != n.npos) n.replace(i, 3, "gcc");
+    else if (n == "c++") n = "cc";
+    else return {};
+    return find_program((p.parent_path() / n).string());
+}
+
+bool cpu_has(std::initializer_list<const char*> wanted) {
+    for (const auto& line : split_lines(read_file("/proc/cpuinfo"))) {
+        if (line.rfind("flags", 0) != 0) continue;
+        for (const char* w : wanted)
+            if ((line + " ").find(" " + std::string(w) + " ") == std::string::npos) return false;
+        return true;
+    }
+    return false;
+}
+
+// Takes -DNAME=value or -DNAME:TYPE=value out of the user's arguments, so that ours can be added to it.
+std::string take(std::vector<std::string>& args, const std::string& name) {
+    std::string value;
+    std::erase_if(args, [&](const std::string& a) {
+        if (a.rfind("-D" + name, 0) != 0) return false;
+        size_t eq = a.find('=');
+        char next = a.size() > 2 + name.size() ? a[2 + name.size()] : '\0';
+        if (eq == a.npos || (next != '=' && next != ':')) return false;
+        value = a.substr(eq + 1);
+        return true;
+    });
+    return value;
+}
+
+std::vector<std::string> flags_of(std::vector<std::string>& args, const std::string& variable, const char* env) {
+    std::string v = take(args, variable);
+    if (v.empty()) v = env_or(env);
+    return v.empty() ? std::vector<std::string>() : std::vector<std::string>{v};
+}
+
+void add(std::vector<std::string>& to, const std::vector<std::string>& from) { to.insert(to.end(), from.begin(), from.end()); }
+
+std::string tail(const std::string& text, size_t lines) {
+    auto all = split_lines(printable(trim(text)));
+    if (all.size() > lines) all.erase(all.begin(), all.end() - static_cast<long>(lines));
+    for (auto& l : all)
+        if (l.size() > 300) l = printable(l.substr(0, 300)) + " [cut]";
+    return join(all, "\n");
+}
+
+class Checker {
+public:
+    Checker(const Options& o, const Progress& say) : o_(o), say_(say) {}
+
+    Report run() {
+        Report r;
+        r.source = o_.source;
+        prepare();
+        double t0 = now();
+        if (!normal(r)) return r;
+        r.normal_seconds = now() - t0;
+        for (const Setting& s : all_settings()) {
+            if (!o_.only.empty() && std::find(o_.only.begin(), o_.only.end(), s.name) == o_.only.end()) continue;
+            if (std::find(o_.skip.begin(), o_.skip.end(), s.name) != o_.skip.end()) continue;
+            say_(s.name);
+            double t = now();
+            SettingResult x = one(s, r.baseline);
+            x.seconds = now() - t;
+            r.settings.push_back(std::move(x));
+        }
+        if (!o_.keep && r.findings() == 0) drop(base_);
+        return r;
+    }
+
+private:
+    void prepare() {
+        work_ = fs::absolute(o_.work);
+        if (fs::exists(work_) && !fs::is_empty(work_) && !fs::exists(work_ / marker))
+            throw std::runtime_error(work_.string() + " already has files that are not from rsotherbuild. Pick another folder with --work.");
+        fs::create_directories(work_ / "logs");
+        std::ofstream(work_ / marker) << "Folder used by rsotherbuild. It can be deleted.\n";
+        std::ofstream(work_ / ".gitignore") << "*\n";
+        for (const auto& e : fs::directory_iterator(work_ / "logs")) fs::remove(e.path());
+
+        auto args = o_.cmake_args;
+        std::string cxx = !o_.cxx.empty() ? o_.cxx : take(args, "CMAKE_CXX_COMPILER");
+        std::string cc = !o_.cc.empty() ? o_.cc : take(args, "CMAKE_C_COMPILER");
+        if (cxx.empty()) cxx = env_or("CXX");
+        if (cc.empty()) cc = env_or("CC");
+        if (cxx.empty()) cxx = !find_program("g++").empty() ? "g++" : "clang++";
+        cxx_ = find_program(cxx);
+        if (cxx_.empty()) throw std::runtime_error("C++ compiler not found: " + cxx);
+        cc_ = cc.empty() ? c_compiler_for(cxx_) : find_program(cc);
+        if (cc_.empty()) throw std::runtime_error("No C compiler found to go with " + cxx_ + ". Name one with --cc.");
+        clang_ = is_clang(cxx_);
+
+        base_.source = fs::absolute(o_.source).lexically_normal();
+        base_.dir = work_ / "normal";
+        base_.normal_dir = base_.dir;
+        base_.logs = work_ / "logs";
+        base_.name = "normal";
+        base_.cc = cc_;
+        base_.cxx = cxx_;
+        base_.cflags = flags_of(args, "CMAKE_C_FLAGS", "CFLAGS");
+        base_.cxxflags = flags_of(args, "CMAKE_CXX_FLAGS", "CXXFLAGS");
+        std::string ld = take(args, "CMAKE_EXE_LINKER_FLAGS");
+        if (ld.empty()) ld = env_or("LDFLAGS");
+        if (!ld.empty()) base_.ldflags = {ld};
+        base_.cmake_args = args;
+        base_.generator = find_program("ninja").empty() ? "Unix Makefiles" : "Ninja";
+        base_.jobs = o_.jobs > 0 ? o_.jobs : static_cast<int>(std::max(1u, std::thread::hardware_concurrency()));
+        base_.build_timeout = o_.build_timeout;
+    }
+
+    void drop(const Tree& t) const {
+        std::error_code ec;
+        if (fs::exists(work_ / marker) && t.dir.parent_path() == work_) fs::remove_all(t.dir, ec);
+    }
+
+    bool normal(Report& r) {
+        say_("normal build");
+        drop(base_);
+        r.compiler = trim(split_lines(capture({cxx_, "--version"}) + "\n").front());
+        if (!base_.configure()) {
+            r.error = "The normal build does not configure. " + first_error(read_file(base_.log("configure"))) + "\nLog: " + base_.log("configure").string();
+            return false;
+        }
+        normal_db_ = read_compile_db(base_.dir);
+        r.normal_incomplete = !base_.build();
+        auto one = base_.run_tests({}, o_.test_timeout, o_.test_jobs);
+        auto two = base_.run_tests({}, o_.test_timeout, o_.test_jobs);
+        if (one && two) r.baseline = split_baseline(*one, *two);
+        limit_ = limit_for(r.baseline.slowest, o_.test_timeout);
+        if (r.baseline.steady.empty()) {
+            r.error = one && !one->empty() ? "No test passes twice in the normal build, so there is nothing to compare." : "CTest found no tests in the normal build.";
+            if (r.normal_incomplete) r.error += " The build had errors: " + first_error(read_file(base_.log("build")));
+            r.error += "\nLogs: " + base_.logs.string();
+            return false;
+        }
+        return true;
+    }
+
+    // Three runs of one test, alone.
+    std::vector<TestResult> repeat(const Tree& t, const Tree::Env& env, const std::string& test, double limit) const {
+        std::vector<TestResult> out;
+        for (int i = 0; i < o_.repeat; ++i) {
+            auto got = t.run_tests(env, limit, 1, test);
+            TestResult r;
+            r.name = test;
+            bool found = false;
+            if (got)
+                for (const auto& x : *got)
+                    if (x.name == test && (!found || r.outcome == Outcome::passed)) { r = x; found = true; }
+            out.push_back(std::move(r));
+        }
+        return out;
+    }
+
+    const std::vector<TestResult>& normal_repeat(const std::string& test) {
+        auto it = repeats_.find(test);
+        if (it == repeats_.end()) it = repeats_.emplace(test, repeat(base_, {}, test, o_.test_timeout)).first;
+        return it->second;
+    }
+
+    static bool gave_up(SettingResult& x, Status s, const std::string& note) {
+        x.status = s;
+        x.note = note;
+        return true;
+    }
+
+    // Things that rule a setting out before anything is built.
+    bool unavailable(SettingResult& x, Tree& t) {
+        switch (x.setting.id) {
+            case SettingId::dirty_heap: {
+                std::string old = env_or("GLIBC_TUNABLES");
+                if (!old.empty()) x.setting.env[0].second = old + ":" + x.setting.env[0].second;
+                if (!rsob::run({{fs::read_symlink("/proc/self/exe").string(), "--probe-heap"}, x.setting.env, {}, {}, 20}).ok())
+                    return gave_up(x, Status::not_available, "this C library does not fill new memory when asked");
+                return false;
+            }
+            case SettingId::unsigned_char: return false;
+            case SettingId::stack_pattern:
+                if (!rsob::run({{cxx_, x.setting.flags[0], "-fsyntax-only", "-x", "c++", "/dev/null"}, {}, {}, {}, 60}).ok())
+                    return gave_up(x, Status::not_available, "the compiler does not know " + x.setting.flags[0]);
+                return false;
+            case SettingId::fused_math:
+                if (!cpu_has({"fma", "avx2", "bmi1", "bmi2", "movbe", "f16c"})) return gave_up(x, Status::not_available, "this CPU has no fused multiply-add");
+                return false;
+            case SettingId::other_compiler: {
+                std::string cxx = o_.other_cxx.empty() ? find_versioned(clang_ ? "g++" : "clang++") : find_program(o_.other_cxx);
+                std::string cc = !o_.other_cc.empty() ? find_program(o_.other_cc) : cxx.empty() ? "" : c_compiler_for(cxx);
+                if (cxx.empty() || cc.empty()) return gave_up(x, Status::not_available, std::string("no second compiler found, looked for ") + (o_.other_cxx.empty() ? (clang_ ? "g++" : "clang++") : o_.other_cxx.c_str()));
+                if (is_clang(cxx) == clang_ && o_.other_cxx.empty()) return gave_up(x, Status::not_available, cxx + " is the same compiler under another name");
+                t.cxx = cxx;
+                t.cc = cc;
+                x.compiler = cxx;
+                x.note = trim(split_lines(capture({cxx, "--version"}) + "\n").front());
+                return false;
+            }
+            case SettingId::reverse_init: {
+                std::string lld = find_versioned("ld.lld");
+                if (lld.empty()) return gave_up(x, Status::not_available, "ld.lld is not installed");
+                if (fs::path(lld).filename() != "ld.lld") {
+                    // compilers only look for the plain name
+                    fs::path bin = work_ / "bin";
+                    fs::create_directories(bin);
+                    std::error_code ec;
+                    fs::remove(bin / "ld.lld", ec);
+                    fs::create_symlink(lld, bin / "ld.lld");
+                    x.setting.ldflags.insert(x.setting.ldflags.begin(), "-B" + bin.string());
+                }
+                return false;
+            }
+        }
+        return false;
+    }
+
+    // Fills in the reason and returns true if the setting changed nothing.
+    static bool nothing_changed(SettingResult& x) {
+        const Reach& r = x.reach;
+        if (r.applied > 0) return false;
+        if (r.files == 0) return gave_up(x, Status::not_applied, "no compile command to check it against");
+        if (r.already == r.files) return gave_up(x, Status::same_as_normal, "the normal build already does this");
+        if (!r.blocker.empty()) return gave_up(x, Status::not_applied, "the project uses " + r.blocker);
+        return gave_up(x, Status::not_applied, "the project drops the flags it is given");
+    }
+
+    SettingResult one(const Setting& s, const Baseline& base) {
+        SettingResult x;
+        x.setting = s;
+        x.expected = static_cast<int>(base.steady.size());
+        Tree t = base_;
+        t.name = s.name;
+        if (unavailable(x, t)) return x;
+
+        if (s.rebuild) {
+            t.dir = work_ / s.name;
+            drop(t);
+            add(t.cflags, s.flags);
+            add(t.cxxflags, s.flags);
+            add(t.ldflags, x.setting.ldflags);
+            bool ok = t.configure();
+            bool from_commands = s.id != SettingId::reverse_init;
+            auto measure = [&] { return measure_reach(s.id, normal_db_, read_compile_db(t.dir), t.cc, t.cxx, ask_compiler_for_fma); };
+            if (ok && from_commands) {
+                x.reach = measure();
+                if (x.reach.applied == 0 && x.reach.missing > 0 && !s.flags.empty()) {
+                    drop(t);
+                    t.config_flags = s.flags;
+                    ok = t.configure();
+                    if (ok) x.reach = measure();
+                }
+            }
+            x.configure_command = t.configure_command();
+            x.build_command = t.build_command();
+            if (!ok) {
+                x.error = first_error(read_file(t.log("configure")));
+                gave_up(x, Status::not_configured, t.log("configure").string());
+                return x;
+            }
+            if (from_commands && nothing_changed(x)) { finish(x, t); return x; }
+            if (!t.build()) {
+                x.incomplete_build = true;
+                x.error = first_error(read_file(t.log("build")));
+                if (x.error.empty()) x.error = "see " + t.log("build").string();
+            }
+            if (!from_commands) {
+                x.reach = measure_lld(t.dir);
+                if (x.reach.files > 0 && nothing_changed(x)) { finish(x, t); return x; }
+            }
+        } else {
+            x.reach = measure_heap(normal_db_);
+            if (nothing_changed(x)) return x;
+        }
+
+        auto results = t.run_tests(x.setting.env, limit_, o_.test_jobs);
+        std::vector<std::string> unchecked;
+        auto diff = differences(base, results.value_or(std::vector<TestResult>()), unchecked);
+        x.ran = x.expected - static_cast<int>(unchecked.size());
+        if (x.ran == 0) {
+            if (x.incomplete_build) x.status = Status::not_built;
+            else { x.status = Status::not_built; x.error = "ctest ran none of the tests, see " + t.log("test").string(); }
+            finish(x, t);
+            return x;
+        }
+
+        for (const auto& d : diff) {
+            if (static_cast<int>(x.findings.size() + x.doubtful.size()) >= o_.max_repeat_tests) {
+                x.not_repeated.push_back(d.name);
+                continue;
+            }
+            const auto& a = normal_repeat(d.name);
+            auto b = repeat(t, x.setting.env, d.name, limit_);
+            Finding f;
+            f.test = d.name;
+            f.kind = judge(a, b);
+            f.repeats = o_.repeat;
+            for (const auto& r : a) { f.normal_passed += r.outcome == Outcome::passed; f.normal_seconds = std::max(f.normal_seconds, r.seconds); }
+            for (const auto& r : b) {
+                f.changed_failed += r.outcome == Outcome::failed || r.outcome == Outcome::timed_out;
+                f.changed_seconds = std::max(f.changed_seconds, r.seconds);
+            }
+            f.output = tail(b.back().outcome == Outcome::passed ? d.output : b.back().output, 30);
+            if (!x.setting.env.empty()) f.command.push_back("env");
+            for (const auto& [k, v] : x.setting.env) f.command.push_back(k + "=" + v);
+            add(f.command, t.test_command(limit_, 1, d.name));
+            f.command.push_back("--output-on-failure");
+            (is_finding(f.kind) ? x.findings : x.doubtful).push_back(std::move(f));
+        }
+        if (s.id == SettingId::fused_math && !x.findings.empty()) blame_fusing(x, t);
+        finish(x, t);
+        return x;
+    }
+
+    // Were the wider CPU instructions enough to break the tests, or did it take fusing?
+    void blame_fusing(SettingResult& x, const Tree& fused) {
+        Tree t = fused;
+        t.name = "fused-math-control";
+        t.dir = work_ / t.name;
+        drop(t);
+        t.cflags = base_.cflags;
+        t.cxxflags = base_.cxxflags;
+        add(t.cflags, fused_math_control_flags());
+        add(t.cxxflags, fused_math_control_flags());
+        if (!t.config_flags.empty()) t.config_flags = fused_math_control_flags();
+        if (!t.configure() || !t.build()) {
+            x.note = "the control build without fusing failed, so the CPU instructions of x86-64-v3 are not ruled out";
+        } else {
+            size_t still = 0;
+            for (const auto& f : x.findings) still += is_finding(judge(normal_repeat(f.test), repeat(t, {}, f.test, limit_)));
+            if (still == 0) x.note = "the same CPU flags without fusing pass, so fusing is the cause";
+            else if (still == x.findings.size()) x.note = "these fail without fusing too, so the cause is -march=x86-64-v3 and not fusing";
+            else x.note = std::to_string(still) + " of them fail without fusing too, because of -march=x86-64-v3";
+        }
+        if (!o_.keep) drop(t);
+    }
+
+    // Build trees are kept only where there is something to look at.
+    void finish(const SettingResult& x, const Tree& t) const {
+        if (!o_.keep && x.setting.rebuild && x.findings.empty()) drop(t);
+    }
+
+    const Options& o_;
+    const Progress& say_;
+    fs::path work_;
+    std::string cc_, cxx_;
+    bool clang_ = false;
+    Tree base_;
+    std::vector<CompileCommand> normal_db_;
+    std::map<std::string, std::vector<TestResult>> repeats_;
+    double limit_ = 120;
+};
+
+}  // namespace
+
+size_t Report::findings() const {
+    size_t n = 0;
+    for (const auto& s : settings) n += s.findings.size();
+    return n;
+}
+
+bool Report::complete() const {
+    return error.empty() && !normal_incomplete && std::all_of(settings.begin(), settings.end(), [](const SettingResult& s) { return s.complete(); });
+}
+
+Report check(const Options& o, const Progress& say) { return Checker(o, say).run(); }
+
+int probe_heap() {
+    // fresh memory from the kernel is zero, so any other value comes from glibc
+    volatile unsigned char* volatile p = static_cast<unsigned char*>(std::malloc(4096));
+    if (!p) return 2;
+    volatile unsigned char* v = p;
+    bool filled = v[100] != 0 && v[100] == v[2000] && v[2000] == v[4000];
+    std::free(const_cast<unsigned char*>(v));
+    return filled ? 0 : 1;
+}
+
+}  // namespace rsob
