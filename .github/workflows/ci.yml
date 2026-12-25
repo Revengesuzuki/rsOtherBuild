@@ -1,0 +1,37 @@
+name: CI
+on:
+  push:
+    branches: [main]
+    paths: ["src/**", "tests/**", "CMakeLists.txt", "action.yml", ".github/workflows/ci.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: cmake -S . -B build && cmake --build build -j "$(nproc)"
+      - name: Test
+        run: ctest --test-dir build -j "$(nproc)" --output-on-failure
+      - name: Action on a project with planted mistakes
+        id: planted
+        uses: ./
+        continue-on-error: true
+        with:
+          source: tests/project
+          cmake-args: -DCASE=planted
+      - name: Action on a clean project
+        uses: ./
+        with:
+          source: tests/project
+          cmake-args: -DCASE=clean
+          only: unsigned-char dirty-heap
+          options: --strict
+      - name: The first one had to fail
+        run: test "${{ steps.planted.outcome }}" = failure && test "${{ steps.planted.outputs.findings }}" -ge 6
