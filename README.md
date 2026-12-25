@@ -39,7 +39,7 @@ Linux on x86-64 with glibc. It does not build on Windows, macOS or ARM.
 
 You need CMake 3.21 or newer, a C++20 compiler to build the tool, and GCC or Clang for your project. Two settings need more: `other-compiler` wants both GCC and Clang, and `reverse-init` wants LLD. Without them those two are listed as not available and the rest still runs.
 
-It was developed with GCC 13.3, Clang 18.1, LLD 18 and CMake 3.31 on Ubuntu 24.04.
+It was tested with GCC 13.3, Clang 18.1, LLD 18 and CMake 3.31 on Ubuntu 24.04.
 
 ## Build and run
 
@@ -59,7 +59,7 @@ Builds go to `rsotherbuild-work` in the current folder. Trees with nothing to lo
 
 `rsotherbuild --help` lists the other options, among them `--only`, `--skip`, `--json` and `--test-timeout`.
 
-Expect it to take a while. Every setting except `dirty-heap` is a full build.
+Expect it to take a while. Every setting except `dirty-heap` is a full build. On 53 projects a complete run took about six times as long as the normal build and its two test runs.
 
 ## The six settings
 

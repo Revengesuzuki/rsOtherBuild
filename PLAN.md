@@ -50,6 +50,15 @@ The projects and their problems are not named here. Their owners have not been t
 - The first 66 projects were tested without a check that the project had not cancelled a setting. A later check found several where a setting reached only some files, and one where Clang was not used at all.
 - Only x86-64 Linux was measured. Two of the three problems were also reproduced in an ARM build under emulation.
 
+## The tool against the script
+
+On 26 December 2026 version 0.1.0 was run on 53 projects: the last group above and one from the first. For each project and setting, the tests it reported were compared with the ones the script had found.
+
+- All 318 results agree: the same 3 problems in the same tests, and nothing else.
+- In one project the normal build has one passing test fewer than under the script. That test only exists when `NDEBUG` is defined, and the tool leaves it undefined.
+- A complete run took 5.9 times as long as the normal build with its two test runs.
+- The match shows that the tool does what the script did. It does not show that either of them sees every problem.
+
 ## Decisions
 
 - Linux on x86-64 with glibc only in the first release. The tool stops with a message elsewhere.
@@ -57,6 +66,8 @@ The projects and their problems are not named here. Their owners have not been t
 - The default build is `-O2` without `NDEBUG`, so that tests built on `assert` still check something.
 - When `fused-math` fails, a control build with the same CPU flags but no fusing decides which of the two is to blame.
 - If the normal build already behaves the way a setting asks for, the setting is reported as no different from the normal build.
+- Files that fail to build in the normal build too are reported once, with that build, and not again under every setting.
+- The rules are covered by tests, and each of 18 rules was broken on purpose to see a test fail.
 - No server, no paid service, no telemetry.
 
 ## Schedule
