@@ -102,7 +102,7 @@ std::string indent(const std::string& text, const std::string& by) {
 std::string summary(const Report& r) {
     size_t n = r.findings();
     std::string s = n == 0 ? "No test failed only under another setting." : count(n, "difference", "differences") + " found.";
-    if (r.normal_incomplete) s += " The normal build had errors, so some tests were never checked.";
+    if (r.normal_incomplete) s += " The normal build had errors, so whatever depends on them was not checked.";
     if (!std::all_of(r.settings.begin(), r.settings.end(), [](const SettingResult& x) { return x.complete(); })) s += " Not everything was checked, see the list.";
     return s;
 }
@@ -136,6 +136,7 @@ std::string text_report(const Report& r) {
     if (!r.error.empty()) return r.error + "\n";
     std::string out = normal_line(r) + "\n";
     for (const auto& t : r.baseline.unsteady) out += "  unsteady, left out: " + t + "\n";
+    if (r.normal_incomplete) out += "  it had build errors: " + r.normal_error + "\n";
     out += "\n";
     size_t w = 0;
     for (const auto& s : r.settings) w = std::max(w, s.setting.name.size());
@@ -179,7 +180,7 @@ std::string json_report(const Report& r) {
     for (const auto& t : r.baseline.steady) steady.push_back(t.name);
     out += ",\n  \"complete\": " + std::string(r.complete() ? "true" : "false") + ",\n  \"findings\": " + std::to_string(r.findings());
     out += ",\n  \"normal\": {\"compiler\": " + json_quote(r.compiler) + ", \"passing\": " + strings(steady) + ", \"failing\": " + strings(r.baseline.failing) + ", \"unsteady\": " + strings(r.baseline.unsteady) +
-           ", \"not_run\": " + strings(r.baseline.not_run) + ", \"seconds\": " + std::to_string(r.normal_seconds) + "},\n  \"settings\": [";
+           ", \"not_run\": " + strings(r.baseline.not_run) + ", \"build_error\": " + json_quote(r.normal_error) + ", \"seconds\": " + std::to_string(r.normal_seconds) + "},\n  \"settings\": [";
     for (size_t i = 0; i < r.settings.size(); ++i) {
         const auto& s = r.settings[i];
         out += std::string(i ? "," : "") + "\n    {\"name\": " + json_quote(s.setting.name) + ", \"status\": " + json_quote(status_name(s)) + ", \"note\": " + json_quote(s.note) + ", \"error\": " + json_quote(s.error) +

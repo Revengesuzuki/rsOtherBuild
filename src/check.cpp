@@ -169,13 +169,15 @@ private:
         }
         normal_db_ = read_compile_db(base_.dir);
         r.normal_incomplete = !base_.build();
+        if (r.normal_incomplete) r.normal_error = first_error(read_file(base_.log("build")));
+        normal_incomplete_ = r.normal_incomplete;
         auto one = base_.run_tests({}, o_.test_timeout, o_.test_jobs);
         auto two = base_.run_tests({}, o_.test_timeout, o_.test_jobs);
         if (one && two) r.baseline = split_baseline(*one, *two);
         limit_ = limit_for(r.baseline.slowest, o_.test_timeout);
         if (r.baseline.steady.empty()) {
             r.error = one && !one->empty() ? "No test passes twice in the normal build, so there is nothing to compare." : "CTest found no tests in the normal build.";
-            if (r.normal_incomplete) r.error += " The build had errors: " + first_error(read_file(base_.log("build")));
+            if (r.normal_incomplete) r.error += " The build had errors: " + r.normal_error;
             r.error += "\nLogs: " + base_.logs.string();
             return false;
         }
@@ -301,7 +303,8 @@ private:
                 return x;
             }
             if (from_commands && nothing_changed(x)) { finish(x, t); return x; }
-            if (!t.build()) {
+            // errors that the normal build has as well are reported once, with that build
+            if (!t.build() && !normal_incomplete_) {
                 x.incomplete_build = true;
                 x.error = first_error(read_file(t.log("build")));
                 if (x.error.empty()) x.error = "see " + t.log("build").string();
@@ -320,8 +323,9 @@ private:
         auto diff = differences(base, results.value_or(std::vector<TestResult>()), unchecked);
         x.ran = x.expected - static_cast<int>(unchecked.size());
         if (x.ran == 0) {
-            if (x.incomplete_build) x.status = Status::not_built;
-            else { x.status = Status::not_built; x.error = "ctest ran none of the tests, see " + t.log("test").string(); }
+            x.status = Status::not_built;
+            if (x.error.empty()) x.error = first_error(read_file(t.log("build")));
+            if (x.error.empty()) x.error = "ctest ran none of the tests, see " + t.log("test").string();
             finish(x, t);
             return x;
         }
@@ -387,6 +391,7 @@ private:
     fs::path work_;
     std::string cc_, cxx_;
     bool clang_ = false;
+    bool normal_incomplete_ = false;
     Tree base_;
     std::vector<CompileCommand> normal_db_;
     std::map<std::string, std::vector<TestResult>> repeats_;

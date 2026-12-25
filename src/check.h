@@ -69,7 +69,8 @@ struct Report {
     std::filesystem::path source;
     std::string compiler;
     std::string error;  // set when the normal build could not be used
-    bool normal_incomplete = false;
+    bool normal_incomplete = false;  // some files do not build in the normal build either
+    std::string normal_error;
     Baseline baseline;
     std::vector<SettingResult> settings;
     double normal_seconds = 0;
