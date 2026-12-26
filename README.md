@@ -51,8 +51,8 @@ It was tested with GCC 13, Clang 18.1, LLD 18 and CMake 3.28 and 3.31 on Ubuntu 
 Each [release](https://github.com/Revengesuzuki/rsOtherBuild/releases) has an archive for x86-64 and one for ARM. The program inside is a single file with no libraries to install:
 
 ```sh
-tar xzf rsotherbuild-0.3.0-linux-x86_64.tar.gz
-./rsotherbuild-0.3.0-linux-x86_64/bin/rsotherbuild path/to/project
+tar xzf rsotherbuild-0.4.0-linux-x86_64.tar.gz
+./rsotherbuild-0.4.0-linux-x86_64/bin/rsotherbuild path/to/project
 ```
 
 To build it yourself you need a C++20 compiler:
@@ -77,7 +77,9 @@ Some projects keep their tests out of a plain build. If the tool says that test 
 rsotherbuild path/to/project --target build_tests
 ```
 
-Builds go to `rsotherbuild-work` in the current folder. Trees with nothing to look at are deleted at the end. The tool does not write to your source folder, though your own CMake files and tests might.
+Tests have to be registered with CTest. If a project calls `enable_testing()` only in one subfolder, the tool finds that folder by itself. With several such folders it stops and says so.
+
+Builds go to `rsotherbuild-work` in the current folder. Trees with nothing to look at are deleted at the end. Until then each one needs as much space as a normal build. The tool does not write to your source folder, though your own CMake files and tests might.
 
 `rsotherbuild --help` lists the other options, among them `--only`, `--skip`, `--json` and `--test-timeout`.
 
@@ -123,6 +125,8 @@ The normal build runs its tests twice, and only tests that pass both times are c
 
 A test that finishes quickly and then runs into the time limit under a setting is reported as a hang. If it was already slow, it is listed but not counted. So is a test whose repeats disagree.
 
+A test can also be the wrong way round: it fails in the normal build and passes every time under a setting. The report names such a test and the setting, since that often points to the cause. It isn't counted as a finding, because the test fails without this tool too.
+
 A file that compiles normally and stops the build under `unsigned-char` is reported too, since it won't compile on ARM either. Under the other settings a failed build is only mentioned.
 
 Whatever kept a test from being checked is spelled out:
@@ -145,7 +149,7 @@ A difference is not always a bug in your program. The test itself may be too str
 runs-on: ubuntu-24.04  # or ubuntu-24.04-arm
 steps:
   - uses: actions/checkout@v5
-  - uses: Revengesuzuki/rsOtherBuild@v0.3.0
+  - uses: Revengesuzuki/rsOtherBuild@v0.4.0
     with:
       cmake-args: |
         -DMYLIB_TESTS=ON
@@ -162,9 +166,9 @@ The job fails if there is a finding, and the result appears in the job summary. 
 
 Tests that share files should not run at the same time, so the tool runs one test at a time unless you pass `--test-jobs`.
 
-How much it does see was tried on 16 projects that had once fixed a mistake of this kind. Version 0.2.0 found 6 of the 16 mistakes and missed 7. In the other 3 it reported the mistake, but went on reporting it after the fix.
+How much it does see was tried on two lists of projects that had once fixed a mistake of this kind. Version 0.2.0 found 6 of 16 mistakes, version 0.3.0 found 5 of 14 others. It is good at the sign of `char`, with 8 of 9. It is poor at tests that compare floating point numbers too strictly, with 3 of 14: most of those pass with fused arithmetic too.
 
-[PLAN.md](PLAN.md) has the details of that trial and the measurements behind the choices made here.
+[PLAN.md](PLAN.md) has the details of both trials and the measurements behind the choices made here.
 
 ## License
 

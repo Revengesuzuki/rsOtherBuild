@@ -1,0 +1,27 @@
+# Changelog
+
+## 0.4.0
+
+- A test that fails in the normal build and passes every time under a setting is named in the report, with the setting. It doesn't count as a finding.
+- Projects that switch testing on only in a subfolder can be checked. Before, the tool said that there were no tests.
+- PLAN.md has a second trial on known bugs, run blind with version 0.3.0.
+
+## 0.3.0
+
+- `no-asserts` is a new setting. It finds work that is done inside an `assert` and gets lost in a release build.
+- `--target` builds a separate test target. The report says so when test programs were not built.
+- A file that compiles normally and fails only where `char` has the other sign counts as a finding, so the exit code can be 1 where it was 0.
+- Flags given by the user win over the flags of a setting.
+- The report says when a test was killed, for example by SEGFAULT.
+
+## 0.2.0
+
+- 64-bit ARM Linux works as well as x86-64, with a ready-made program for both. `signed-char` and `split-math` take the place of `unsigned-char` and `fused-math` there.
+- `--fast` tries the settings that only add flags in one build first.
+- `--ccache` compiles through ccache.
+- When a link fails, the report names the linker's reason.
+- `example` holds a small project to try the tool on.
+
+## 0.1.0
+
+First version, with six settings, on x86-64 Linux.

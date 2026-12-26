@@ -202,6 +202,53 @@ Measuring works as before, with `--fast`. The words caught, named and missed kee
 
 No entry was found about the order of arguments or of globals, so this list says nothing about `other-compiler` and `reverse-init`.
 
+### Result of the second list
+
+14 of the 23 entries could be used. "Used" and "caught" are for version 0.3.0 as it was released.
+
+| Kind | Used | Caught | Missed |
+|---|---|---|---|
+| sign of `char` | 3 | 3 | 0 |
+| arithmetic | 9 | 2 | 7 |
+| unset memory | 1 | 0 | 1 |
+| undefined behaviour and optimisation | 1 | 0 | 1 |
+| all | 14 | 5 | 9 |
+
+All five are in the test or file that the entry is about, and all five are gone after the fix. Two of the three `char` entries were caught as files that no longer compile, which version 0.2.0 would not have counted.
+
+The prediction for arithmetic was far too high, as it was for the first list. Over both lists the tool caught 8 of 9 `char` entries and 3 of 14 arithmetic ones.
+
+Missed:
+
+- Six arithmetic entries relax an exact comparison, a tolerance or an expected text, or switch such a test off. The tests pass here with fused arithmetic as well, before the fix and without it. Two of the six had been predicted as missed. Whatever made them fail elsewhere was something other than fusing, or a machine this trial does not have.
+- One arithmetic entry was never checked, because the project switches testing on in a subfolder and version 0.3.0 said that there were no tests.
+- The unset memory is read when a text can't be parsed. No test of the project does that. The failure had shown up in another project that uses it.
+- The undefined behaviour has no visible effect with the compilers used here.
+
+Left out, 6:
+
+| Reason | Entries |
+|---|---|
+| the test in question already fails in the normal build | 2 |
+| the test in question, or the whole project, does not compile with current libraries | 2 |
+| needs another version of a library than Ubuntu 24.04 has | 1 |
+| registers no tests with CTest after all | 1 |
+
+Three more were not measured, because the disk filled up when it was their turn: two about arithmetic and one about unset memory.
+
+Two things differ from the plan. "After" was only run where "before" had a finding, since nothing else can count as caught. And the largest project was checked with `fused-math` alone, the setting its entry is about, because one build takes about 18 minutes. Its two finished trees and a half-finished one took 47 GB.
+
+One project also showed a difference that has nothing to do with its entry and is the same before and after. It is not named here and nobody was told.
+
+### What changed because of it
+
+Both changes started with a test that failed.
+
+- The tool finds the folder that `ctest` has to start from when a project calls `enable_testing()` only further down. The entry that was never checked is then caught, by `other-compiler`: the test compared numbers that belong to different inputs. That makes 6 of 14, which is not a blind number.
+- A test that fails in the normal build and passes under a setting is named. One entry was about a test that only works without asserts, and version 0.3.0 had nothing to say about that kind of mistake. In that project itself the test also fails without asserts here, because of something else, so the change is only shown by the tool's own tests.
+
+Nothing was added for the missed arithmetic entries. No flag is known that would make those tests fail on x86-64.
+
 ## ARM
 
 Compilers were asked, not only their manuals. On 64-bit ARM Linux with GCC 13 and Clang 18:
