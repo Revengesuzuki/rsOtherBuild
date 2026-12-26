@@ -1,0 +1,28 @@
+# Uses the action the way another project would: by its public name, on a project that
+# shares nothing with the tool. Started by hand.
+name: Example
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  example:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: example
+      - id: check
+        uses: Revengesuzuki/rsOtherBuild@main
+        continue-on-error: true
+        with:
+          source: example
+          options: --fast
+      - name: One test hangs with unsigned-char
+        env:
+          REPORT: ${{ steps.check.outputs.report }}
+        run: |
+          test "${{ steps.check.outcome }}" = failure
+          test "${{ steps.check.outputs.findings }}" = 1
+          grep -q '"test": "read_settings", "kind": "hangs"' "$REPORT"
