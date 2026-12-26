@@ -175,6 +175,33 @@ With these changes 8 of the 16 are caught. That number is not a blind result, si
 
 A setting for `-O0` or `-O3` was not added. The two entries about optimisation were also built by hand with both, and nothing changed.
 
+## A second list, with version 0.3.0
+
+The 8 of 16 above were counted after looking at the projects. This list has only new entries, so its first result is blind again. Rule and predictions were written on 26 December 2026, before any of these projects was built.
+
+The source is the same: Debian's package history. This time packages of the five Debian releases from 10 to unstable were searched, 3,802 that build with CMake, without the 28 of the first list. The fixed words are the same, with four more searches: entries that name a 64-bit architecture other than x86-64 together with a failing test, `-ffp-contract` or `-fsigned-char` in the build rules, patches that turn an exact comparison in a test into one with a tolerance, and patches that turn `char` into `signed char` or `int`.
+
+An entry is on the list if
+
+1. it says that a build or a test failed, or that a program misbehaved, on another architecture, compiler or compiler flag, or it takes out an exact floating point comparison, a read of unset memory or undefined behaviour,
+2. the change is one patch or one flag that can be taken out on its own,
+3. it is about something other than 32-bit x86 arithmetic, byte order, 32-bit words, timing or a mere warning,
+4. the CMake files register tests with CTest and the libraries it needs are in Ubuntu 24.04, going by the source and the package lists and not by a trial build.
+
+The fourth point is new, because the lack of a CTest suite cost the first list five entries. The matches were again read by hand. 23 entries from 22 projects were taken. The SHA-256 of the list is `3459bdfc5a53b6e226f8f03b547e998b85723c8fb03318e594b27fdf37412510`.
+
+Measuring works as before, with `--fast`. The words caught, named and missed keep their meaning. A helper package that Ubuntu lacks and that holds only CMake files is taken from Debian.
+
+| Kind | Entries | Prediction |
+|---|---|---|
+| sign of `char` | 3 | 3 caught |
+| arithmetic | 13 | 11 caught, 2 missed because the raised tolerance names no machine |
+| unset memory | 2 | 1 caught, 1 missed because only a memory checker had noticed it |
+| undefined behaviour and optimisation | 4 | missed, there is no setting for it |
+| asserts | 1 | missed, the normal build is the one that breaks |
+
+No entry was found about the order of arguments or of globals, so this list says nothing about `other-compiler` and `reverse-init`.
+
 ## ARM
 
 Compilers were asked, not only their manuals. On 64-bit ARM Linux with GCC 13 and Clang 18:
