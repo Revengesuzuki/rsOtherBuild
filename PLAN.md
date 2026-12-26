@@ -43,6 +43,8 @@ Measured on 25 December 2026 with a throwaway script, on x86-64 Linux with GCC 1
 
 The projects and their problems are not named here. Their owners have not been told yet.
 
+The three problems were to be run again with version 0.2.0. That was skipped, because the trial data was not available any more where the tool is developed.
+
 ### What the trial does not show
 
 - Most candidates could not be used. In the last group, 113 of 169 listed projects failed to configure, were too slow, or had no passing test, and 3 were not reached.
@@ -75,6 +77,45 @@ On 26 December 2026 the tool ran on 23 open source C and C++ projects, picked by
 | `--fast --ccache`, empty cache | 51% | 2.7 |
 
 With an empty cache only `reverse-init` gains from ccache, because the other settings change the compiler flags and so miss the cache. `--fast` already folds `reverse-init` into the shared build, which leaves ccache nothing to save.
+
+## Known bugs, before and after their fix
+
+Version 0.2.0 found nothing in 23 projects, which does not show that it finds real mistakes. This trial asks that directly: does it report bugs that others have already found and fixed? The rule and the predictions below were written on 26 December 2026, before the first project was built.
+
+### Where the bugs come from
+
+Debian keeps every version of its packages, with a changelog that says why a change was made and with most changes as separate patches. All 3,386 source packages in Debian unstable that build with CMake were searched, in their changelogs and patches, for fixed words about the sign of `char`, fused or imprecise arithmetic, unset memory, evaluation and initialisation order, `NDEBUG`, optimisation and Clang.
+
+An entry is on the list if
+
+1. it says that a build or a test failed, or that a program misbehaved, on another architecture, compiler or compiler flag,
+2. the change is one patch or one flag that can be taken out on its own,
+3. it is about something other than 32-bit x86 arithmetic, byte order, 32-bit words, timing or a mere warning,
+4. the source archive is small enough to build here.
+
+The matches were read by hand and 28 entries from 28 projects were taken. More would qualify, mostly large desktop programs. The list was fixed before measuring. Names stay out of this file, but the SHA-256 of the list is `5bc804b288c4f903f1cb7159f1d7ca9b94980024e78197f39398664ded6078c3`.
+
+### How it is measured
+
+Each project is taken in the version of the entry. "Before" is that version without the one patch or flag, "after" is with it. Both are checked with every setting on x86-64 with GCC 13 and Clang 18. Libraries come from Ubuntu 24.04.
+
+A project is left out, with the reason counted, if it does not configure or build here, has no CTest suite, or if the test in question does not pass in the normal build. Old code may get flags that only let a newer compiler accept it. Such a flag is given to both versions.
+
+- Caught: "before" has a finding that "after" does not have, in the test or for the cause that the entry names. If the fix is a flag that cancels the setting, "not applied" counts as gone.
+- Named: the report shows the problem for the right setting, but not as a finding. A build that fails only under that setting is such a case.
+- Missed: anything else.
+
+### Predictions
+
+| Kind | Entries | Prediction |
+|---|---|---|
+| sign of `char` | 10 | 6 caught, 3 named because they fail to build, 1 missed because no test starts the program |
+| arithmetic | 10 | caught if usable, though a tolerance raised for some other machine may not show here |
+| unset memory | 2 | caught |
+| optimisation | 4 | missed, there is no setting for it |
+| assertions switched off | 2 | missed, there is no setting for it |
+
+If nothing is caught, that is the result and the rule stays as it is.
 
 ## ARM
 
