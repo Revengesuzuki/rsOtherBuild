@@ -9,9 +9,9 @@ First release target: 10 January 2027. Final release: 23 January 2027.
 | Setting | What it does | Needs a rebuild |
 |---|---|---|
 | `dirty-heap` | glibc fills memory from `malloc` with a byte that is not zero | no |
-| `unsigned-char` | plain `char` is unsigned, as on ARM Linux | yes |
+| `unsigned-char` (on ARM `signed-char`) | plain `char` gets the other sign | yes |
 | `stack-pattern` | local variables without an initial value hold a pattern | yes |
-| `fused-math` | `a*b+c` may be computed with a single rounding | yes |
+| `fused-math` (on ARM `split-math`) | `a*b+c` may be computed with a single rounding, or on ARM never is | yes |
 | `other-compiler` | Clang in place of GCC, or GCC in place of Clang | yes |
 | `reverse-init` | globals in different source files are set up in the opposite order | yes |
 
@@ -59,21 +59,66 @@ On 26 December 2026 version 0.1.0 was run on 53 projects: the last group above a
 - A complete run took 5.9 times as long as the normal build with its two test runs.
 - The match shows that the tool does what the script did. It does not show that either of them sees every problem.
 
+## Version 0.2.0 on other projects
+
+On 26 December 2026 the tool ran on 23 open source C and C++ projects, picked by hand for having a CMake test suite and building in minutes. It reported no difference in any of them. The list of the first trial was not at hand, so some projects may be in both. With a rate like the 3 in 118 of the first trial, 23 projects without a finding are nothing unusual.
+
+- 20 projects were checked in full. The report named the gaps in the other three. In one, a warning that only Clang has was turned into an error, and 108 of 189 tests did not run with `other-compiler`. The other two use `-ffp-contract=off` themselves, one everywhere and one in 44 of 64 files.
+- 8 projects ran five times: plain, with `--fast`, with `--ccache` twice, and with both. The results agree. One comparison did not at first: `--fast` counted programs that a test had left in the build folder as not linked by LLD. That is fixed and has a test.
+
+| Mode | Time, plain run = 100% | Times the normal build and its tests |
+|---|---|---|
+| plain | 100% | 5.3 |
+| `--ccache`, empty cache | 84% | 4.4 |
+| `--ccache`, second run | 27% | 1.4 |
+| `--fast` | 52% | 2.7 |
+| `--fast --ccache`, empty cache | 51% | 2.7 |
+
+With an empty cache only `reverse-init` gains from ccache, because the other settings change the compiler flags and so miss the cache. `--fast` already folds `reverse-init` into the shared build, which leaves ccache nothing to save.
+
+## ARM
+
+Compilers were asked, not only their manuals. On 64-bit ARM Linux with GCC 13 and Clang 18:
+
+- plain `char` is unsigned, and `a*b+c` is fused at `-O2` without any flag. The exception is GCC with a strict C standard such as `-std=c11`.
+- Clang fuses again if `-ffast-math`, `-Ofast` or `-ffp-model=precise` comes after `-ffp-contract=off`. GCC does not. So the tool no longer reads the flags to find out whether a setting holds. It gives them to the project's compiler with a one-line function and looks for a fused instruction.
+- GCC evaluates function arguments from left to right there, and from right to left on x86-64. `other-compiler` therefore can't find that mistake on ARM.
+
+On 26 December 2026 all 23 tests passed on ARM twice: in an Ubuntu 24.04 system under QEMU, and on GitHub's `ubuntu-24.04-arm` runner, where the action also found all seven planted mistakes. Three of the 23 projects were run under QEMU as well, 91 tests in all, and none differed.
+
+## macOS
+
+A short trial on a GitHub runner with macOS 15 on Apple Silicon, on 26 December 2026. The tool itself was not ported.
+
+| Setting | On macOS |
+|---|---|
+| `unsigned-char`, `stack-pattern`, `split-math` | the same flags work |
+| `other-compiler` | Homebrew GCC is there, but with another standard library, so it changes more than the compiler |
+| `dirty-heap` | `MallocPreScribble=1` left new memory at zero |
+| `reverse-init` | Apple's linker has no option for it |
+
+Two of six settings have no known way there and there is no Mac to develop on, so macOS stays unsupported.
+
 ## Decisions
 
-- Linux on x86-64 with glibc only in the first release. The tool stops with a message elsewhere.
+- Linux with glibc only, on x86-64 and 64-bit ARM. The tool does not build elsewhere.
+- `--only` and `--skip` accept the ARM name on x86-64 and the other way round, so one CI file works on both.
+- `--fast` is not the default, because two settings in one build could cancel each other out.
+- The release program is linked statically. Whether `dirty-heap` works is therefore tried with a small program built by the project's compiler, since the tool's own C library may be another one.
+- The action builds the tool from source. It takes seconds and always matches the version that was asked for.
+- ARM runs in CI only when started by hand, to save minutes.
 - Flags go through `CMAKE_C_FLAGS` and `CMAKE_CXX_FLAGS`, so that the project's own compiler checks see them. If the project overwrites those variables, the per-configuration variables are tried.
 - The default build is `-O2` without `NDEBUG`, so that tests built on `assert` still check something.
 - When `fused-math` fails, a control build with the same CPU flags but no fusing decides which of the two is to blame.
 - If the normal build already behaves the way a setting asks for, the setting is reported as no different from the normal build.
 - Files that fail to build in the normal build too are reported once, with that build, and not again under every setting.
-- The rules are covered by tests, and each of 18 rules was broken on purpose to see a test fail.
+- The rules are covered by tests, and each of 32 rules was broken on purpose to see a test fail.
 - No server, no paid service, no telemetry.
 
 ## Schedule
 
 | Until | Work |
 |---|---|
-| 10 January | command line tool and GitHub Action working on Linux |
-| 20 January | improvements, a short macOS trial |
+| 10 January | command line tool and GitHub Action working on Linux (done on 26 December) |
+| 20 January | improvements, a short macOS trial (trial done on 26 December) |
 | 21 to 23 January | checks and bug fixes only, then the final release |
