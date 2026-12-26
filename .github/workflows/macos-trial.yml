@@ -1,0 +1,47 @@
+name: macOS trial
+on:
+  push:
+    branches: [macos-trial]
+permissions:
+  contents: read
+jobs:
+  trial:
+    runs-on: macos-15
+    timeout-minutes: 6
+    steps:
+      - run: |
+          set -x
+          uname -m; c++ --version; cmake --version; ctest --version | head -1
+          ls /opt/homebrew/bin | grep -E '^(g\+\+|gcc|clang|ninja|ld.*lld)' || true
+          cat > sign.c <<'X'
+          #include <stdio.h>
+          int main(void) { char c = (char)200; printf("char is %s\n", c < 0 ? "signed" : "unsigned"); return 0; }
+          X
+          cc sign.c -o s && ./s; cc -funsigned-char sign.c -o s && ./s
+          cat > heap.c <<'X'
+          #include <stdio.h>
+          #include <stdlib.h>
+          int main(void) {
+            size_t sizes[] = {16, 512, 4096, 40000, 400000};
+            for (int i = 0; i < 5; ++i) { volatile unsigned char* volatile p = malloc(sizes[i]); printf("%zu: %d %d %d\n", sizes[i], p[1], p[sizes[i] / 2], p[sizes[i] - 1]); }
+            return 0;
+          }
+          X
+          cc -O2 heap.c -o h; ./h; MallocPreScribble=1 ./h
+          echo 'double f(double a, double b, double c) { return a * b + c; }' > m.c
+          cc -O2 -S -o - m.c | grep -c fmadd || true
+          cc -O2 -ffp-contract=off -S -o - m.c | grep -c fmadd || true
+          cat > stack.c <<'X'
+          #include <stdio.h>
+          __attribute__((noinline)) void show(int* p) { printf("%x\n", p[3]); }
+          int main(void) { int a[8]; show(a); return 0; }
+          X
+          cc -O2 -w stack.c -o t && ./t; cc -O2 -w -ftrivial-auto-var-init=pattern stack.c -o t && ./t
+          echo 'extern int n; int a = ++n; int first = 1;' > a.cpp
+          printf '#include <cstdio>\nint n = 0; int g() { std::puts("a.cpp first"); return 0; }\nstruct A { A() { std::puts("one"); } } one;\n' > one.cpp
+          printf '#include <cstdio>\nstruct B { B() { std::puts("two"); } } two;\nint main() {}\n' > two.cpp
+          c++ one.cpp two.cpp -o i && ./i
+          c++ two.cpp one.cpp -o i && ./i
+          c++ one.cpp two.cpp -Wl,--shuffle-sections=.init_array*=-1 -o i || echo "no such linker option"
+          for g in $(ls /opt/homebrew/bin/g++-* | sort -V | tail -1); do $g --version | head -1; $g one.cpp two.cpp -o i && ./i; done
+          echo done
