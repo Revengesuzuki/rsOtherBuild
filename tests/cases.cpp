@@ -288,6 +288,23 @@ static const std::map<std::string, std::function<void()>> cases = {
         EXPECT_EQ(g.status("other-compiler"), "not available");
         EXPECT(!g.json["complete"].boolean);
     }},
+    {"tests_in_a_subfolder", [] {
+        Got g = check("tests_in_a_subfolder", only_char);
+        EXPECT_EQ(g.code, 1);
+        EXPECT_EQ(g.found(other_char), "sign:fails");
+        // the command in the report has to find the test too
+        EXPECT(g.text.find("/subfolder -j 1") != std::string::npos);
+    }},
+    {"wrong_way_round", [] {
+        // fails in the normal build and passes with a setting: said, but not a finding
+        for (const std::vector<std::string>& options : {std::vector<std::string>{"--only", "no-asserts"}, {"--fast", "--skip", "other-compiler"}}) {
+            Got g = check("needs_no_asserts", options);
+            EXPECT_EQ(g.code, 0);
+            EXPECT_EQ(g.setting("no-asserts")["passes_only_here"].array.size(), 1u);
+            EXPECT(g.text.find("needs_ndebug fails in the normal build and passes with no-asserts") != std::string::npos);
+            EXPECT(g.text.find("broken fails in") == std::string::npos);
+        }
+    }},
     {"command_line", [] {
         EXPECT_EQ(check("clean", {"--only", "no-such-setting"}).code, 2);
         EXPECT_EQ(check("clean", {"--jobs", "0"}).code, 2);
