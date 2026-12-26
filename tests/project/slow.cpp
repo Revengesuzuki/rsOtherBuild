@@ -1,3 +1,4 @@
-// Takes a second, and much longer when char is unsigned.
+// Takes a second, and much longer when char has the other sign.
 #include <unistd.h>
-int main() { sleep(static_cast<char>(-1) < 0 ? 1 : 20); }
+#include "native_char.h"
+int main() { sleep((static_cast<char>(-1) < 0) == natively_signed ? 1 : 20); }

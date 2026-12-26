@@ -23,6 +23,8 @@ struct Options {
     double test_timeout = 120;
     double build_timeout = 0;
     bool keep = false;
+    bool fast = false;    // several settings in one build first
+    bool ccache = false;
 };
 
 struct Finding {
@@ -60,6 +62,7 @@ struct SettingResult {
     std::vector<Finding> doubtful;         // too slow or unsteady
     std::vector<std::string> not_repeated; // over the limit of --max-repeat-tests
     std::vector<std::string> configure_command, build_command;
+    std::vector<std::string> together;  // with --fast, the settings that shared this build
     double seconds = 0;
 
     bool complete() const { return status == Status::checked && ran == expected && !incomplete_build && not_repeated.empty() && reach.applied == reach.files; }
@@ -81,8 +84,5 @@ struct Report {
 
 using Progress = std::function<void(const std::string&)>;
 Report check(const Options& o, const Progress& say);
-
-// What the tool runs in itself to see whether glibc honours the malloc setting.
-int probe_heap();
 
 }  // namespace rsob

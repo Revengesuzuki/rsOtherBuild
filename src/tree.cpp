@@ -33,6 +33,8 @@ std::vector<std::string> Tree::configure_command() const {
     }
     c.push_back("-DCMAKE_C_COMPILER=" + cc);
     c.push_back("-DCMAKE_CXX_COMPILER=" + cxx);
+    if (!launcher.empty())
+        for (const char* language : {"C", "CXX"}) c.push_back(std::string("-DCMAKE_") + language + "_COMPILER_LAUNCHER=" + launcher);
     if (!cflags.empty()) c.push_back("-DCMAKE_C_FLAGS=" + join(cflags, " "));
     if (!cxxflags.empty()) c.push_back("-DCMAKE_CXX_FLAGS=" + join(cxxflags, " "));
     if (!ldflags.empty())
@@ -49,8 +51,8 @@ std::vector<std::string> Tree::build_command() const {
     return c;
 }
 
-bool Tree::configure() const { return run({configure_command(), {}, {}, log("configure"), build_timeout}).ok(); }
-bool Tree::build() const { return run({build_command(), {}, {}, log("build"), build_timeout}).ok(); }
+bool Tree::configure() const { return run({configure_command(), build_env, {}, log("configure"), build_timeout}).ok(); }
+bool Tree::build() const { return run({build_command(), build_env, {}, log("build"), build_timeout}).ok(); }
 
 std::vector<std::string> Tree::test_command(double timeout, int test_jobs, const std::string& test) const {
     std::vector<std::string> c = {"ctest", "--test-dir", dir.string(), "-j", std::to_string(test_jobs), "--timeout", std::to_string(static_cast<int>(timeout))};
@@ -87,6 +89,7 @@ std::string Tree::cache(const fs::path& build_dir, const std::string& variable) 
 
 std::string first_error(const std::string& log) {
     auto lines = split_lines(log);
+    std::string vague;
     for (size_t i = 0; i < lines.size(); ++i) {
         const std::string& l = lines[i];
         if (l.rfind("CMake Error", 0) == 0) {
@@ -96,10 +99,15 @@ std::string first_error(const std::string& log) {
                 if (std::string t = trim(lines[k]); !t.empty()) text += " " + t;
             return printable(text.substr(0, 300));
         }
-        for (const char* mark : {"error: ", "Error: ", "undefined reference", "undefined symbol", "cannot find -l"})
+        // the compiler's own word on a failed link says nothing about the reason
+        if (l.find("linker command failed") != l.npos || l.find("ld returned") != l.npos) {
+            if (vague.empty()) vague = printable(trim(l).substr(0, 300));
+            continue;
+        }
+        for (const char* mark : {"error: ", "Error: ", "undefined reference", "undefined symbol", "ld: cannot find "})
             if (l.find(mark) != std::string::npos) return printable(trim(l).substr(0, 300));
     }
-    return {};
+    return vague;
 }
 
 }  // namespace rsob

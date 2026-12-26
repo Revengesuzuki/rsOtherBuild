@@ -35,19 +35,30 @@ You don't change your tests or link anything into them.
 
 ## Where it runs
 
-Linux on x86-64 with glibc. It does not build on Windows, macOS or ARM.
+Linux with glibc, on x86-64 and on 64-bit ARM. It does not build on Windows or macOS.
 
-You need CMake 3.21 or newer, a C++20 compiler to build the tool, and GCC or Clang for your project. Two settings need more: `other-compiler` wants both GCC and Clang, and `reverse-init` wants LLD. Without them those two are listed as not available and the rest still runs.
+You need CMake 3.21 or newer, and GCC or Clang for your project. Two settings need more: `other-compiler` wants both GCC and Clang, and `reverse-init` wants LLD. Without them those two are listed as not available and the rest still runs.
 
-It was tested with GCC 13.3, Clang 18.1, LLD 18 and CMake 3.31 on Ubuntu 24.04.
+It was tested with GCC 13, Clang 18.1, LLD 18 and CMake 3.28 and 3.31 on Ubuntu 24.04. On ARM the full test suite passes on a GitHub runner, and three real projects were checked under emulation.
 
-## Build and run
+## Install and run
+
+Each [release](https://github.com/Revengesuzuki/rsOtherBuild/releases) has an archive for x86-64 and one for ARM. The program inside is a single file with no libraries to install:
+
+```sh
+tar xzf rsotherbuild-0.2.0-linux-x86_64.tar.gz
+./rsotherbuild-0.2.0-linux-x86_64/bin/rsotherbuild path/to/project
+```
+
+To build it yourself you need a C++20 compiler:
 
 ```sh
 cmake -S . -B build
 cmake --build build
 ./build/rsotherbuild path/to/project
 ```
+
+The folder `example` holds the small project from the top of this page.
 
 Arguments for your project's own CMake go after `--`:
 
@@ -59,9 +70,16 @@ Builds go to `rsotherbuild-work` in the current folder. Trees with nothing to lo
 
 `rsotherbuild --help` lists the other options, among them `--only`, `--skip`, `--json` and `--test-timeout`.
 
-Expect it to take a while. Every setting except `dirty-heap` is a full build. On 53 projects a complete run took about six times as long as the normal build and its two test runs.
+### Time
+
+Every setting except `dirty-heap` is a full build. On 53 projects a complete run took about six times as long as the normal build and its two test runs. Two options shorten it:
+
+- `--fast` first puts every setting that only adds flags into one build. If all tests pass there, those settings are done. If one fails, they are built one by one as usual, so a finding still names one setting. It cut the time by 48% on eight projects without a finding. With a finding it takes longer than a normal run. Two settings could in theory hide each other's effect in the shared build, which is why it is not the default.
+- `--ccache` compiles through [ccache](https://ccache.dev). The first run was 16% faster on the same eight projects, a second run on unchanged code 73%.
 
 ## The six settings
+
+On x86-64:
 
 | Name | What changes | What it tends to catch |
 |---|---|---|
@@ -73,6 +91,15 @@ Expect it to take a while. Every setting except `dirty-heap` is a full build. On
 | `reverse-init` | LLD with `--shuffle-sections=.init_array*=-1` | a global that needs another file's global to be ready |
 
 `dirty-heap` and `stack-pattern` don't stand for a different platform. They make reads of unset memory visible, and such a read is a mistake everywhere.
+
+On ARM Linux plain `char` is already unsigned, and compilers fuse `a*b+c` without being asked. Two settings are turned around there, so the tests see what an x86 machine does:
+
+| On x86-64 | On ARM | Flag on ARM |
+|---|---|---|
+| `unsigned-char` | `signed-char` | `-fsigned-char` |
+| `fused-math` | `split-math` | `-ffp-contract=off` |
+
+`--only` and `--skip` take either name on both. On ARM, GCC evaluates arguments from left to right as Clang does, so `other-compiler` won't show a reliance on that order there. Run it on x86-64 for that.
 
 If a test fails with `fused-math`, one more build with the same CPU flags and no fusing tells you which of the two is behind it.
 
@@ -99,9 +126,9 @@ A difference is not always a bug in your program. The test itself may be too str
 ## GitHub Action
 
 ```yaml
-runs-on: ubuntu-24.04
+runs-on: ubuntu-24.04  # or ubuntu-24.04-arm
 steps:
-  - uses: actions/checkout@v4
+  - uses: actions/checkout@v5
   - uses: Revengesuzuki/rsOtherBuild@main
     with:
       cmake-args: |
