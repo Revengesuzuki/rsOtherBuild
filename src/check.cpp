@@ -22,6 +22,14 @@ namespace {
 
 constexpr const char* marker = ".rsotherbuild";
 
+// Fresh memory from the kernel is zero, so any other value comes from the C library.
+constexpr const char* heap_probe = R"(#include <stdlib.h>
+int main(void) {
+    volatile unsigned char* volatile p = malloc(4096);
+    return p && p[100] != 0 && p[100] == p[2000] && p[2000] == p[4000] ? 0 : 1;
+}
+)";
+
 double now() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
 std::string env_or(const char* name, const std::string& other = {}) {
@@ -101,9 +109,13 @@ public:
         double t0 = now();
         if (!normal(r)) return r;
         r.normal_seconds = now() - t0;
+        if (o_.fast) together(r.baseline);
         for (const Setting& s : all_settings()) {
-            if (!o_.only.empty() && std::find(o_.only.begin(), o_.only.end(), s.name) == o_.only.end()) continue;
-            if (std::find(o_.skip.begin(), o_.skip.end(), s.name) != o_.skip.end()) continue;
+            if (!wanted(s)) continue;
+            if (auto it = cleared_.find(s.name); it != cleared_.end()) {
+                r.settings.push_back(it->second);
+                continue;
+            }
             say_(s.name);
             double t = now();
             SettingResult x = one(s, r.baseline);
@@ -115,6 +127,11 @@ public:
     }
 
 private:
+    bool wanted(const Setting& s) const {
+        auto in = [&](const std::vector<std::string>& v) { return std::find(v.begin(), v.end(), s.name) != v.end(); };
+        return (o_.only.empty() || in(o_.only)) && !in(o_.skip);
+    }
+
     void prepare() {
         work_ = fs::absolute(o_.work);
         if (fs::exists(work_) && !fs::is_empty(work_) && !fs::exists(work_ / marker))
@@ -152,6 +169,12 @@ private:
         base_.generator = find_program("ninja").empty() ? "Unix Makefiles" : "Ninja";
         base_.jobs = o_.jobs > 0 ? o_.jobs : static_cast<int>(std::max(1u, std::thread::hardware_concurrency()));
         base_.build_timeout = o_.build_timeout;
+        if (o_.ccache) {
+            base_.launcher = find_program("ccache");
+            if (base_.launcher.empty()) throw std::runtime_error("ccache was not found.");
+            // the build folders differ only in their name, so let them share results
+            base_.build_env = {{"CCACHE_BASEDIR", work_.string()}, {"CCACHE_NOHASHDIR", "1"}};
+        }
     }
 
     void drop(const Tree& t) const {
@@ -218,17 +241,24 @@ private:
             case SettingId::dirty_heap: {
                 std::string old = env_or("GLIBC_TUNABLES");
                 if (!old.empty()) x.setting.env[0].second = old + ":" + x.setting.env[0].second;
-                if (!rsob::run({{fs::read_symlink("/proc/self/exe").string(), "--probe-heap"}, x.setting.env, {}, {}, 20}).ok())
+                fs::path source = work_ / "heap-probe.c", program = work_ / "heap-probe";
+                std::ofstream(source) << heap_probe;
+                if (!rsob::run({{cc_, source.string(), "-o", program.string()}, {}, {}, {}, 60}).ok())
+                    return gave_up(x, Status::not_available, "a small C program to try it with did not build");
+                bool fills = rsob::run({{program.string()}, x.setting.env, {}, {}, 20}).ok();
+                fs::remove(source);
+                fs::remove(program);
+                if (!fills)
                     return gave_up(x, Status::not_available, "this C library does not fill new memory when asked");
                 return false;
             }
-            case SettingId::unsigned_char: return false;
+            case SettingId::char_sign: return false;
             case SettingId::stack_pattern:
                 if (!rsob::run({{cxx_, x.setting.flags[0], "-fsyntax-only", "-x", "c++", "/dev/null"}, {}, {}, {}, 60}).ok())
                     return gave_up(x, Status::not_available, "the compiler does not know " + x.setting.flags[0]);
                 return false;
-            case SettingId::fused_math:
-                if (!cpu_has({"fma", "avx2", "bmi1", "bmi2", "movbe", "f16c"})) return gave_up(x, Status::not_available, "this CPU has no fused multiply-add");
+            case SettingId::contraction:
+                if (this_arch == Arch::x86_64 && !cpu_has({"fma", "avx2", "bmi1", "bmi2", "movbe", "f16c"})) return gave_up(x, Status::not_available, "this CPU has no fused multiply-add");
                 return false;
             case SettingId::other_compiler: {
                 std::string cxx = o_.other_cxx.empty() ? find_versioned(clang_ ? "g++" : "clang++") : find_program(o_.other_cxx);
@@ -269,6 +299,75 @@ private:
         return gave_up(x, Status::not_applied, "the project drops the flags it is given");
     }
 
+    // With --fast, builds the settings that only add flags in one go. If every test still passes,
+    // each of them is done. Otherwise nothing is concluded and they are built one by one.
+    void together(const Baseline& base) {
+        Tree t = base_;
+        t.name = "together";
+        t.dir = work_ / t.name;
+        std::vector<SettingResult> group;
+        std::vector<std::string> names, flags;
+        for (const Setting& s : all_settings()) {
+            if (!wanted(s) || !s.rebuild || s.id == SettingId::other_compiler) continue;
+            SettingResult x;
+            x.setting = s;
+            if (unavailable(x, t)) continue;
+            add(flags, s.flags);
+            add(t.ldflags, x.setting.ldflags);
+            names.push_back(s.name);
+            group.push_back(std::move(x));
+        }
+        if (group.size() < 2) return;
+        say_("together: " + join(names, ", "));
+        double t0 = now();
+        add(t.cflags, flags);
+        add(t.cxxflags, flags);
+        drop(t);
+        bool ok = try_together(group, t, flags, base);
+        for (auto& x : group) {
+            if (!ok) break;
+            x.together = names;
+            x.expected = static_cast<int>(base.steady.size());
+            x.ran = x.status == Status::checked ? x.expected : 0;
+            x.configure_command = t.configure_command();
+            x.build_command = t.build_command();
+            x.seconds = (now() - t0) / static_cast<double>(group.size());
+            cleared_.emplace(x.setting.name, std::move(x));
+        }
+        if (!o_.keep) drop(t);
+    }
+
+    bool try_together(std::vector<SettingResult>& group, Tree& t, const std::vector<std::string>& flags, const Baseline& base) const {
+        // true if a flag was lost on the way, which the second route may cure
+        auto measure = [&] {
+            auto db = read_compile_db(t.dir);
+            bool lost = false;
+            for (auto& x : group) {
+                if (x.setting.id == SettingId::reverse_init) continue;
+                x.reach = measure_reach(x.setting, normal_db_, db, t.cc, t.cxx, ask_compiler_to_fuse);
+                lost |= x.reach.applied == 0 && x.reach.missing > 0;
+            }
+            return lost;
+        };
+        if (!t.configure()) return false;
+        if (measure()) {
+            drop(t);
+            t.config_flags = flags;
+            if (!t.configure()) return false;
+            measure();
+        }
+        if (!t.build() && !normal_incomplete_) return false;
+        // before the tests run, because they may leave programs of their own behind
+        for (auto& x : group)
+            if (x.setting.id == SettingId::reverse_init) x.reach = measure_lld(t.dir);
+        auto results = t.run_tests({}, limit_, o_.test_jobs);
+        std::vector<std::string> unchecked;
+        if (!results || !differences(base, *results, unchecked).empty() || !unchecked.empty()) return false;
+        for (auto& x : group)
+            if (x.setting.id != SettingId::reverse_init || x.reach.files > 0) nothing_changed(x);
+        return true;
+    }
+
     SettingResult one(const Setting& s, const Baseline& base) {
         SettingResult x;
         x.setting = s;
@@ -285,7 +384,7 @@ private:
             add(t.ldflags, x.setting.ldflags);
             bool ok = t.configure();
             bool from_commands = s.id != SettingId::reverse_init;
-            auto measure = [&] { return measure_reach(s.id, normal_db_, read_compile_db(t.dir), t.cc, t.cxx, ask_compiler_for_fma); };
+            auto measure = [&] { return measure_reach(s, normal_db_, read_compile_db(t.dir), t.cc, t.cxx, ask_compiler_to_fuse); };
             if (ok && from_commands) {
                 x.reach = measure();
                 if (x.reach.applied == 0 && x.reach.missing > 0 && !s.flags.empty()) {
@@ -353,7 +452,7 @@ private:
             f.command.push_back("--output-on-failure");
             (is_finding(f.kind) ? x.findings : x.doubtful).push_back(std::move(f));
         }
-        if (s.id == SettingId::fused_math && !x.findings.empty()) blame_fusing(x, t);
+        if (this_arch == Arch::x86_64 && s.id == SettingId::contraction && !x.findings.empty()) blame_fusing(x, t);
         finish(x, t);
         return x;
     }
@@ -395,6 +494,7 @@ private:
     Tree base_;
     std::vector<CompileCommand> normal_db_;
     std::map<std::string, std::vector<TestResult>> repeats_;
+    std::map<std::string, SettingResult> cleared_;  // settled by together()
     double limit_ = 120;
 };
 
@@ -411,15 +511,5 @@ bool Report::complete() const {
 }
 
 Report check(const Options& o, const Progress& say) { return Checker(o, say).run(); }
-
-int probe_heap() {
-    // fresh memory from the kernel is zero, so any other value comes from glibc
-    volatile unsigned char* volatile p = static_cast<unsigned char*>(std::malloc(4096));
-    if (!p) return 2;
-    volatile unsigned char* v = p;
-    bool filled = v[100] != 0 && v[100] == v[2000] && v[2000] == v[4000];
-    std::free(const_cast<unsigned char*>(v));
-    return filled ? 0 : 1;
-}
 
 }  // namespace rsob

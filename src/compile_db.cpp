@@ -1,6 +1,10 @@
 #include "compile_db.h"
 
+#include <unistd.h>
+
 #include <algorithm>
+#include <cstdlib>
+#include <fstream>
 #include <map>
 #include <set>
 #include <string_view>
@@ -41,13 +45,14 @@ std::string char_flag(const std::vector<std::string>& argv) {
 std::string init_flag(const std::vector<std::string>& argv) {
     return last_flag(argv, [](const std::string& a) { return starts(a, "-ftrivial-auto-var-init="); });
 }
-std::string contract_flag(const std::vector<std::string>& argv) {
-    return last_flag(argv, [](const std::string& a) { return starts(a, "-ffp-contract="); });
-}
-std::vector<std::string> machine_flags(const std::vector<std::string>& argv) {
+// Everything on the command line that can decide whether a*b+c is fused.
+std::vector<std::string> math_flags(const std::vector<std::string>& argv) {
     std::vector<std::string> out;
-    for (const auto& a : argv)
-        if (starts(a, "-m")) out.push_back(a);
+    for (const auto& a : argv) {
+        if (a == "-mllvm") continue;  // takes the next argument
+        for (const char* p : {"-m", "-O", "-std=", "-ffp-", "-ffast-math", "-fno-fast-math", "-funsafe-math-optimizations", "-fno-unsafe-math-optimizations"})
+            if (starts(a, p)) { out.push_back(a); break; }
+    }
     return out;
 }
 
@@ -56,11 +61,32 @@ struct State {
     std::string blocker;  // set when another flag turned it off
 };
 
-State state_of(SettingId id, const CompileCommand& c, const FmaProbe& probe) {
-    switch (id) {
-        case SettingId::unsigned_char: {
+State contraction_state(const Setting& s, const CompileCommand& c, const FuseProbe& probe) {
+    const std::string compiler = compiler_of(c.argv);
+    const bool c_language = is_c(c.file), wanted = last_flag(s.flags, [](const std::string&) { return true; }) != "-ffp-contract=off";
+    auto flags = math_flags(c.argv);
+    auto works = [&](const std::vector<std::string>& f) { return probe(compiler, f, c_language) == std::optional<bool>(wanted); };
+    if (works(flags)) return {true, ""};
+    auto ours = [&](const std::string& f) { return std::find(s.flags.begin(), s.flags.end(), f) != s.flags.end(); };
+    // the flag to name is the last one that makes the difference when it is taken away
+    std::string last;
+    for (size_t i = flags.size(); i-- > 0;) {
+        if (ours(flags[i])) continue;
+        if (last.empty()) last = flags[i];
+        auto without = flags;
+        without.erase(without.begin() + static_cast<long>(i));
+        if (works(without)) return {false, flags[i]};
+    }
+    bool given = std::all_of(s.flags.begin(), s.flags.end(), [&](const std::string& f) { return std::find(flags.begin(), flags.end(), f) != flags.end(); });
+    return {false, given ? last : ""};
+}
+
+State state_of(const Setting& s, const CompileCommand& c, const FuseProbe& probe) {
+    switch (s.id) {
+        case SettingId::char_sign: {
             std::string f = char_flag(c.argv);
-            bool on = f == "-funsigned-char" || f == "-fno-signed-char";
+            bool is_signed = f == "-fsigned-char" || f == "-fno-unsigned-char";
+            bool on = !f.empty() && is_signed == (s.flags.at(0) == "-fsigned-char");
             return {on, on ? "" : f};
         }
         case SettingId::stack_pattern: {
@@ -68,16 +94,7 @@ State state_of(SettingId id, const CompileCommand& c, const FmaProbe& probe) {
             bool on = f == "-ftrivial-auto-var-init=pattern";
             return {on, on ? "" : f};
         }
-        case SettingId::fused_math: {
-            std::string f = contract_flag(c.argv);
-            // GCC does not fuse by default in the strict C modes
-            std::string std_flag = last_flag(c.argv, [](const std::string& a) { return starts(a, "-std="); });
-            if (f.empty() && is_c(c.file) && (starts(std_flag, "-std=c") || starts(std_flag, "-std=iso"))) return {};
-            if (f == "-ffp-contract=off") return {false, f};
-            auto m = machine_flags(c.argv);
-            if (probe(compiler_of(c.argv), m)) return {true, ""};
-            return {false, m.empty() ? "" : m.back()};
-        }
+        case SettingId::contraction: return contraction_state(s, c, probe);
         default: return {};
     }
 }
@@ -90,15 +107,25 @@ std::string output_of(const std::vector<std::string>& argv) {
 
 }  // namespace
 
-bool ask_compiler_for_fma(const std::string& compiler, const std::vector<std::string>& flags) {
-    static std::map<std::vector<std::string>, bool> known;
+std::optional<bool> ask_compiler_to_fuse(const std::string& compiler, const std::vector<std::string>& flags, bool c_language) {
+    static std::map<std::vector<std::string>, std::optional<bool>> known;
     std::vector<std::string> argv = {compiler};
     argv.insert(argv.end(), flags.begin(), flags.end());
+    argv.insert(argv.end(), {"-w", "-S", "-o", "-", "-x", c_language ? "c" : "c++"});
     auto it = known.find(argv);
     if (it != known.end()) return it->second;
-    auto key = argv;
-    for (const char* a : {"-dM", "-E", "-x", "c", "/dev/null"}) argv.emplace_back(a);
-    return known[key] = capture(argv).find("#define __FMA__ 1") != std::string::npos;
+    char name[] = "/tmp/rsotherbuild-XXXXXX";
+    int fd = mkstemp(name);
+    if (fd < 0) return std::nullopt;
+    close(fd);
+    std::ofstream(name) << "double calculate(double a, double b, double c) { return a * b + c; }\n";
+    auto command = argv;
+    command.push_back(name);
+    std::string assembly = capture(command);
+    unlink(name);
+    std::optional<bool> fuses;
+    if (assembly.find("calculate") != std::string::npos) fuses = assembly.find("fmadd") != std::string::npos;
+    return known[argv] = fuses;
 }
 
 std::vector<CompileCommand> parse_compile_db(std::string_view text) {
@@ -125,26 +152,26 @@ std::vector<CompileCommand> read_compile_db(const fs::path& build_dir) {
     return text.empty() ? std::vector<CompileCommand>() : parse_compile_db(text);
 }
 
-Reach measure_reach(SettingId id, const std::vector<CompileCommand>& normal, const std::vector<CompileCommand>& changed,
-                    const std::string& wanted_c, const std::string& wanted_cxx, const FmaProbe& probe) {
+Reach measure_reach(const Setting& setting, const std::vector<CompileCommand>& normal, const std::vector<CompileCommand>& changed,
+                    const std::string& wanted_c, const std::string& wanted_cxx, const FuseProbe& probe) {
     std::map<std::pair<std::string, std::string>, const CompileCommand*> before;
     for (const auto& c : normal) before[{c.file, c.output}] = &c;
     Reach r;
     for (const auto& c : changed) {
         ++r.files;
-        if (id == SettingId::other_compiler) {
+        if (setting.id == SettingId::other_compiler) {
             std::string used = compiler_of(c.argv);
             if (used == wanted_c || used == wanted_cxx) ++r.applied;
             else r.blocker = used;
             continue;
         }
-        State now = state_of(id, c, probe);
+        State now = state_of(setting, c, probe);
         if (!now.on) {
             if (now.blocker.empty()) ++r.missing; else r.blocker = now.blocker;
             continue;
         }
         auto it = before.find({c.file, c.output});
-        if (it != before.end() && state_of(id, *it->second, probe).on) ++r.already;
+        if (it != before.end() && state_of(setting, *it->second, probe).on) ++r.already;
         else ++r.applied;
     }
     return r;

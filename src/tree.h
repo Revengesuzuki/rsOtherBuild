@@ -22,13 +22,15 @@ struct Tree {
     std::string generator;
     int jobs = 1;
     double build_timeout = 0;
+    using Env = std::vector<std::pair<std::string, std::string>>;
+    std::string launcher;  // ccache, or empty
+    Env build_env;
 
     std::vector<std::string> configure_command() const;
     std::vector<std::string> build_command() const;
     bool configure() const;
     bool build() const;
 
-    using Env = std::vector<std::pair<std::string, std::string>>;
     // Runs the whole suite, or only `test`. Empty when ctest left no readable result.
     std::optional<std::vector<TestResult>> run_tests(const Env& env, double timeout, int test_jobs, const std::string& test = {}) const;
     std::vector<std::string> test_command(double timeout, int test_jobs, const std::string& test) const;

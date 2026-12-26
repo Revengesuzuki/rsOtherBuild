@@ -107,6 +107,13 @@ std::string summary(const Report& r) {
     return s;
 }
 
+// Settings that --fast settled in one build.
+std::string shared_build(const Report& r) {
+    for (const auto& s : r.settings)
+        if (!s.together.empty()) return "Tried in one build, because of --fast: " + join(s.together, ", ") + ".";
+    return {};
+}
+
 std::string plain(const std::string& s) {
     std::string out;
     for (char c : s) {
@@ -141,6 +148,7 @@ std::string text_report(const Report& r) {
     size_t w = 0;
     for (const auto& s : r.settings) w = std::max(w, s.setting.name.size());
     for (const auto& s : r.settings) out += "  " + s.setting.name + std::string(w - s.setting.name.size() + 2, ' ') + result_line(s) + "\n";
+    if (std::string t = shared_build(r); !t.empty()) out += "\n" + t + "\n";
     for (const auto& s : r.settings) {
         for (const auto& f : s.findings) {
             out += "\n" + f.test + " " + kind_name(f.kind) + " with " + s.setting.name + "\n" + indent(finding_detail(f, s.setting.name), "  ");
@@ -162,6 +170,7 @@ std::string markdown_report(const Report& r) {
     if (!r.error.empty()) return out + plain(r.error) + "\n";
     out += plain(summary(r)) + " " + plain(normal_line(r)) + "\n\n| Setting | Result |\n|---|---|\n";
     for (const auto& s : r.settings) out += "| `" + s.setting.name + "` | " + plain(result_line(s)) + " |\n";
+    if (std::string t = shared_build(r); !t.empty()) out += "\n" + plain(t) + "\n";
     for (const auto& s : r.settings)
         for (const auto& f : s.findings) {
             out += "\n### " + plain(f.test) + " " + kind_name(f.kind) + " with `" + s.setting.name + "`\n\n";
@@ -189,7 +198,7 @@ std::string json_report(const Report& r) {
         for (size_t k = 0; k < s.findings.size(); ++k) out += (k ? ",\n       " : "") + finding_json(s.findings[k]);
         out += "],\n     \"not_counted\": [";
         for (size_t k = 0; k < s.doubtful.size(); ++k) out += (k ? ",\n       " : "") + finding_json(s.doubtful[k]);
-        out += "], \"not_repeated\": " + strings(s.not_repeated) + ", \"configure\": " + strings(s.configure_command) + ", \"build\": " + strings(s.build_command) + "}";
+        out += "], \"not_repeated\": " + strings(s.not_repeated) + ", \"together\": " + strings(s.together) + ", \"configure\": " + strings(s.configure_command) + ", \"build\": " + strings(s.build_command) + "}";
     }
     return out + "\n  ]\n}\n";
 }

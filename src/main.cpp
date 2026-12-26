@@ -1,7 +1,6 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
-#include <cstring>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
@@ -11,8 +10,8 @@
 #include "report.h"
 #include "text.h"
 
-#if !defined(__linux__) || !defined(__x86_64__)
-#error "rsOtherBuild has only been written and tested for Linux on x86-64"
+#if !defined(__linux__) || !(defined(__x86_64__) || defined(__aarch64__))
+#error "rsOtherBuild has only been written and tested for Linux on x86-64 and 64-bit ARM"
 #endif
 
 namespace {
@@ -38,6 +37,9 @@ in every build and lists the tests that pass normally and fail only there.
                        compilers for the other-compiler setting
   --json FILE          write the full result as JSON
   --markdown FILE      add a summary to this file
+  --fast               try the settings that only add flags in one build first,
+                       and one by one if a test differs there
+  --ccache             compile through ccache
   --strict             exit with 3 if there is no finding but something was not checked
   --version, --help
 
@@ -89,8 +91,9 @@ int run(int argc, char** argv) {
         };
         auto setting = [&] {
             std::string v = value();
-            if (!rsob::find_setting(v)) throw std::runtime_error("Unknown setting: " + v + ". See --list.");
-            return v;
+            const rsob::Setting* s = rsob::find_setting(v);
+            if (!s) throw std::runtime_error("Unknown setting: " + v + ". See --list.");
+            return s->name;
         };
         if (a == "--help" || a == "-h") { std::cout << usage; return 0; }
         else if (a == "--version") { std::cout << "rsotherbuild " << RSOB_VERSION << "\nCopyright (C) 2026 Revengesuzuki\nhttps://github.com/Revengesuzuki/rsOtherBuild\nLicense GPL-3.0-or-later, with the additional terms in NOTICE. No warranty.\n"; return 0; }
@@ -102,6 +105,8 @@ int run(int argc, char** argv) {
         else if (a == "--skip") o.skip.push_back(setting());
         else if (a == "--work") o.work = value();
         else if (a == "--keep") o.keep = true;
+        else if (a == "--fast") o.fast = true;
+        else if (a == "--ccache") o.ccache = true;
         else if (a == "--jobs" || a == "-j") o.jobs = number(a, value(), 1);
         else if (a == "--test-jobs") o.test_jobs = number(a, value(), 1);
         else if (a == "--test-timeout") o.test_timeout = number(a, value(), 1);
@@ -141,7 +146,6 @@ int run(int argc, char** argv) {
 }  // namespace
 
 int main(int argc, char** argv) {
-    if (argc == 2 && std::strcmp(argv[1], "--probe-heap") == 0) return rsob::probe_heap();
     rsob::install_signal_handlers();
     try {
         return run(argc, argv);
