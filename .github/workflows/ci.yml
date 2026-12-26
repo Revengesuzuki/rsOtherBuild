@@ -19,7 +19,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Compilers and ccache
         run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ccache clang lld > /dev/null
       - name: Build
