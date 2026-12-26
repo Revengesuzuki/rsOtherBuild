@@ -92,42 +92,76 @@ static std::vector<CompileCommand> db(const std::string& flags, const std::strin
     return {{file, "a.o", shell_split(cxx + " " + flags + " -o a.o -c " + file)}};
 }
 
-static Reach reach(SettingId id, const std::string& before, const std::string& after, const std::string& file = "/p/a.cpp") {
-    // stands in for the compiler: v3 and native have FMA here, nothing else does
-    auto probe = [](const std::string&, const std::vector<std::string>& m) {
-        bool on = false;
-        for (const auto& f : m) {
-            if (f.rfind("-march=", 0) == 0) on = f == "-march=x86-64-v3" || f == "-march=native";
-            if (f == "-mfma") on = true;
-            if (f == "-mno-fma") on = false;
+static Reach reach(SettingId id, const std::string& before, const std::string& after, const std::string& file = "/p/a.cpp", Arch arch = Arch::x86_64) {
+    // stands in for the compiler: on x86 v3 and native have FMA here, nothing else does.
+    // GCC's rules, except that -ffast-math turns fusing back on as in Clang
+    auto probe = [arch](const std::string&, const std::vector<std::string>& flags, bool c_language) -> std::optional<bool> {
+        bool cpu = arch == Arch::aarch64, fuse = true;
+        for (const auto& f : flags)
+            if (c_language && f.rfind("-std=c", 0) == 0) fuse = false;
+        for (const auto& f : flags) {
+            if (f.rfind("-march=", 0) == 0) cpu = f == "-march=x86-64-v3" || f == "-march=native";
+            if (f.rfind("-ffp-contract=", 0) == 0) fuse = f == "-ffp-contract=fast";
+            if (f == "-ffast-math") fuse = true;
+            if (f == "-mbroken") return std::nullopt;
         }
-        return on;
+        return cpu && fuse;
     };
-    return measure_reach(id, db(before, file), db(after, file), "/usr/bin/clang", "/usr/bin/clang++", probe);
+    for (const Setting& s : all_settings(arch))
+        if (s.id == id) return measure_reach(s, db(before, file), db(after, file), "/usr/bin/clang", "/usr/bin/clang++", probe);
+    throw std::runtime_error("no such setting");
 }
 
 static void reaches() {
     using S = SettingId;
-    EXPECT_EQ(reach(S::unsigned_char, "", "-funsigned-char").applied, 1);
-    Reach r = reach(S::unsigned_char, "-fsigned-char", "-funsigned-char -O2 -fsigned-char");
+    EXPECT_EQ(reach(S::char_sign, "", "-funsigned-char").applied, 1);
+    Reach r = reach(S::char_sign, "-fsigned-char", "-funsigned-char -O2 -fsigned-char");
     EXPECT_EQ(r.applied, 0);
     EXPECT_EQ(r.blocker, "-fsigned-char");
-    EXPECT_EQ(reach(S::unsigned_char, "-fsigned-char", "-fsigned-char -funsigned-char").applied, 1);
-    EXPECT_EQ(reach(S::unsigned_char, "-funsigned-char", "-funsigned-char -funsigned-char").already, 1);
-    EXPECT_EQ(reach(S::unsigned_char, "-Wall", "-Wall").missing, 1);
+    EXPECT_EQ(reach(S::char_sign, "-fsigned-char", "-fsigned-char -funsigned-char").applied, 1);
+    EXPECT_EQ(reach(S::char_sign, "-funsigned-char", "-funsigned-char -funsigned-char").already, 1);
+    EXPECT_EQ(reach(S::char_sign, "-Wall", "-Wall").missing, 1);
     EXPECT_EQ(reach(S::stack_pattern, "", "-ftrivial-auto-var-init=pattern -ftrivial-auto-var-init=zero").blocker, "-ftrivial-auto-var-init=zero");
     const std::string ours = "-march=x86-64-v3 -ffp-contract=fast ";
-    EXPECT_EQ(reach(S::fused_math, "", ours).applied, 1);
-    EXPECT_EQ(reach(S::fused_math, "-ffp-contract=off", ours + "-ffp-contract=off").blocker, "-ffp-contract=off");
-    EXPECT_EQ(reach(S::fused_math, "-march=x86-64-v2", ours + "-march=x86-64-v2").blocker, "-march=x86-64-v2");
-    EXPECT_EQ(reach(S::fused_math, "-march=native", ours + "-march=native").already, 1);
-    EXPECT_EQ(reach(S::fused_math, "-march=native -ffp-contract=off", ours + "-march=native").applied, 1);
+    EXPECT_EQ(reach(S::contraction, "", ours).applied, 1);
+    EXPECT_EQ(reach(S::contraction, "-ffp-contract=off", ours + "-ffp-contract=off").blocker, "-ffp-contract=off");
+    EXPECT_EQ(reach(S::contraction, "-march=x86-64-v2", ours + "-march=x86-64-v2").blocker, "-march=x86-64-v2");
+    EXPECT_EQ(reach(S::contraction, "-march=native", ours + "-march=native").already, 1);
+    EXPECT_EQ(reach(S::contraction, "-march=native -ffp-contract=off", ours + "-march=native").applied, 1);
     // strict C does not fuse unless told to
-    EXPECT_EQ(reach(S::fused_math, "-march=native -std=c11", ours + "-march=native -std=c11", "/p/a.c").applied, 1);
-    Reach same = measure_reach(S::other_compiler, db(""), db(""), "/usr/bin/clang", "/usr/bin/clang++", nullptr);
+    EXPECT_EQ(reach(S::contraction, "-march=native -std=c11", ours + "-march=native -std=c11", "/p/a.c").applied, 1);
+    EXPECT_EQ(reach(S::contraction, "-O2", ours + "-O2 -mbroken").applied, 0);
+    EXPECT_EQ(reach(S::contraction, "", ours + "-ffp-contract=off -O3").blocker, "-ffp-contract=off");
+    // two flags that each switch it off, so taking one away changes nothing
+    r = reach(S::contraction, "", ours + "-march=x86-64 -ffp-contract=off");
+    EXPECT_EQ(r.blocker, "-ffp-contract=off");
+    EXPECT_EQ(r.missing, 0);
+
+    // on ARM the two settings go the other way
+    constexpr Arch arm = Arch::aarch64;
+    EXPECT_EQ(find_setting("unsigned-char", arm)->name, "signed-char");
+    EXPECT_EQ(find_setting("fused-math", arm)->name, "split-math");
+    EXPECT_EQ(find_setting("signed-char", Arch::x86_64)->name, "unsigned-char");
+    EXPECT(!find_setting("", arm));
+    EXPECT_EQ(reach(S::char_sign, "", "-fsigned-char", "/p/a.cpp", arm).applied, 1);
+    EXPECT_EQ(reach(S::char_sign, "-fsigned-char", "-fsigned-char", "/p/a.cpp", arm).already, 1);
+    EXPECT_EQ(reach(S::char_sign, "", "-fsigned-char -funsigned-char", "/p/a.cpp", arm).blocker, "-funsigned-char");
+    EXPECT_EQ(reach(S::contraction, "", "-ffp-contract=off", "/p/a.cpp", arm).applied, 1);
+    EXPECT_EQ(reach(S::contraction, "-std=c11", "-ffp-contract=off -std=c11", "/p/a.c", arm).already, 1);
+    EXPECT_EQ(reach(S::contraction, "-ffast-math", "-ffp-contract=off -O2 -ffast-math", "/p/a.cpp", arm).blocker, "-ffast-math");
+    EXPECT_EQ(reach(S::contraction, "", "-O2", "/p/a.cpp", arm).missing, 1);
+
+    // the real thing, with the compiler of this machine
+    const bool here = this_arch == Arch::aarch64;
+    EXPECT(ask_compiler_to_fuse("g++", {"-O2"}, false) == std::optional<bool>(here));
+    EXPECT(ask_compiler_to_fuse("g++", {"-O2", here ? "-mcpu=generic" : "-march=x86-64-v3"}, false) == std::optional<bool>(true));
+    EXPECT(ask_compiler_to_fuse("g++", {"-O2", "-ffp-contract=off"}, false) == std::optional<bool>(false));
+    EXPECT(!ask_compiler_to_fuse("g++", {"-mno-such-flag"}, false).has_value());
+
+    Reach same = measure_reach(*find_setting("other-compiler"), db(""), db(""), "/usr/bin/clang", "/usr/bin/clang++", nullptr);
     EXPECT_EQ(same.applied, 0);
     EXPECT_EQ(same.blocker, "/usr/bin/g++");
-    EXPECT_EQ(measure_reach(S::other_compiler, db(""), db("", "/p/a.cpp", "/usr/bin/ccache /usr/bin/clang++"), "/usr/bin/clang", "/usr/bin/clang++", nullptr).applied, 1);
+    EXPECT_EQ(measure_reach(*find_setting("other-compiler"), db(""), db("", "/p/a.cpp", "/usr/bin/ccache /usr/bin/clang++"), "/usr/bin/clang", "/usr/bin/clang++", nullptr).applied, 1);
     EXPECT_EQ(measure_heap(db("-fsanitize=undefined")).applied, 1);
     EXPECT_EQ(measure_heap(db("-fsanitize=undefined,address")).applied, 0);
     auto list = parse_compile_db(R"([{"directory":"/b","command":"g++ -DA=\\\"x\\\" -o a.o -c /p/a.cpp","file":"/p/a.cpp"},
@@ -142,6 +176,9 @@ static void reaches() {
 static void errors() {
     EXPECT_EQ(first_error("ok\n/p/a.cpp:3:1: error: nope\n/p/b.cpp:1:1: error: later\n"), "/p/a.cpp:3:1: error: nope");
     EXPECT_EQ(first_error("-- x\nCMake Error at CMakeLists.txt:4 (message):\n  too old\n\n"), "CMake Error at CMakeLists.txt:4 (message): too old");
+    EXPECT_EQ(first_error("/usr/bin/ld: cannot find -lzz: No such file\nclang++: error: linker command failed with exit code 1\n"), "/usr/bin/ld: cannot find -lzz: No such file");
+    EXPECT_EQ(first_error("clang++: error: linker command failed with exit code 1\n"), "clang++: error: linker command failed with exit code 1");
+    EXPECT_EQ(first_error("collect2: error: ld returned 1 exit status\n/p/a.cpp:3:1: error: nope\n"), "/p/a.cpp:3:1: error: nope");
     EXPECT_EQ(first_error("all fine"), "");
 }
 
