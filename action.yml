@@ -30,8 +30,8 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        if [ "$RUNNER_OS" != Linux ] || [ "$RUNNER_ARCH" != X64 ]; then
-          echo "::error::rsOtherBuild only runs on Linux on x86-64."
+        if [ "$RUNNER_OS" != Linux ] || { [ "$RUNNER_ARCH" != X64 ] && [ "$RUNNER_ARCH" != ARM64 ]; }; then
+          echo "::error::rsOtherBuild only runs on Linux on x86-64 and 64-bit ARM."
           exit 2
         fi
         env -u CXXFLAGS -u CFLAGS -u LDFLAGS cmake -S "$GITHUB_ACTION_PATH" -B "$RUNNER_TEMP/rsotherbuild" -DBUILD_TESTING=OFF > "$RUNNER_TEMP/rsotherbuild.log" 2>&1 \
