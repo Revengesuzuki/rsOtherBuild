@@ -32,6 +32,9 @@ Baseline split_baseline(const std::vector<TestResult>& first, const std::vector<
 // Steady tests that did not pass with the setting. `unchecked` gets the ones that did not run.
 std::vector<TestResult> differences(const Baseline& base, const std::vector<TestResult>& changed, std::vector<std::string>& unchecked);
 
+// Tests that never passed in the normal build and passed with the setting.
+std::vector<std::string> newly_passing(const Baseline& base, const std::vector<TestResult>& changed);
+
 // Seconds a test may take with a setting before it is stopped.
 double limit_for(double slowest_normal, double ceiling);
 

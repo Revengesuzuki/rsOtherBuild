@@ -73,6 +73,14 @@ std::vector<TestResult> differences(const Baseline& base, const std::vector<Test
     return out;
 }
 
+std::vector<std::string> newly_passing(const Baseline& base, const std::vector<TestResult>& changed) {
+    std::vector<std::string> out;
+    ByName now = index(changed);
+    for (const auto& name : base.failing)
+        if (auto it = now.find(name); it != now.end() && it->second->outcome == Outcome::passed) out.push_back(name);
+    return out;
+}
+
 double limit_for(double slowest_normal, double ceiling) { return std::min(ceiling, std::max(30.0, slowest_normal * 20)); }
 
 }  // namespace rsob

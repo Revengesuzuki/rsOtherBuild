@@ -62,6 +62,7 @@ struct SettingResult {
     std::string error;
     std::vector<Finding> findings;
     std::vector<Finding> doubtful;         // too slow or unsteady
+    std::vector<std::string> passes_only_here;  // fail in the normal build every time, not a finding
     std::vector<std::string> not_repeated; // over the limit of --max-repeat-tests
     std::vector<std::string> configure_command, build_command;
     std::vector<std::string> together;  // with --fast, the settings that shared this build

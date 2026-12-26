@@ -1,5 +1,6 @@
 #include "tree.h"
 
+#include <algorithm>
 #include <cctype>
 #include <stdexcept>
 
@@ -59,7 +60,7 @@ bool Tree::configure() const { return run({configure_command(), build_env, {}, l
 bool Tree::build() const { return run({build_command(), build_env, {}, log("build"), build_timeout}).ok(); }
 
 std::vector<std::string> Tree::test_command(double timeout, int test_jobs, const std::string& test) const {
-    std::vector<std::string> c = {"ctest", "--test-dir", dir.string(), "-j", std::to_string(test_jobs), "--timeout", std::to_string(static_cast<int>(timeout))};
+    std::vector<std::string> c = {"ctest", "--test-dir", (tests.empty() ? dir : dir / tests).string(), "-j", std::to_string(test_jobs), "--timeout", std::to_string(static_cast<int>(timeout))};
     if (!test.empty()) { c.push_back("-R"); c.push_back("^" + cmake_regex_escape(test) + "$"); }
     return c;
 }
@@ -80,6 +81,27 @@ std::optional<std::vector<TestResult>> Tree::run_tests(const Env& env, double ti
     } catch (const std::runtime_error&) {
         return std::nullopt;
     }
+}
+
+std::vector<fs::path> Tree::test_folders() const {
+    std::vector<fs::path> found;
+    std::error_code ec;
+    for (auto it = fs::recursive_directory_iterator(dir, ec); it != fs::recursive_directory_iterator(); it.increment(ec)) {
+        if (it->path().filename() != "CTestTestfile.cmake") continue;
+        found.push_back(it->path().parent_path().lexically_relative(dir));
+        if (found.back() == ".") return {fs::path()};
+    }
+    // a folder's own file already includes the ones below it
+    std::sort(found.begin(), found.end());
+    std::vector<fs::path> top;
+    for (const auto& f : found) {
+        if (!top.empty()) {
+            fs::path below = f.lexically_relative(top.back());
+            if (!below.empty() && *below.begin() != "..") continue;
+        }
+        top.push_back(f);
+    }
+    return top;
 }
 
 std::string Tree::cache(const fs::path& build_dir, const std::string& variable) {

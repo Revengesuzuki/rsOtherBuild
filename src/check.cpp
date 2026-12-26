@@ -205,6 +205,12 @@ private:
             return false;
         }
         normal_db_ = read_compile_db(base_.dir);
+        auto folders = base_.test_folders();
+        if (folders.size() == 1) base_.tests = folders[0];
+        if (folders.size() > 1) {
+            r.error = "Tests are registered in " + std::to_string(folders.size()) + " separate folders, such as " + folders[0].string() + " and " + folders[1].string() + ", and ctest can't see them from the top. Call enable_testing() in the top CMakeLists.txt, or check one of the folders if it is a project of its own.";
+            return false;
+        }
         r.normal_incomplete = !base_.build();
         if (r.normal_incomplete) r.normal_error = first_error(read_file(base_.log("build")));
         normal_incomplete_ = r.normal_incomplete;
@@ -381,7 +387,7 @@ private:
             if (x.setting.id == SettingId::reverse_init) x.reach = measure_lld(t.dir);
         auto results = t.run_tests({}, limit_, o_.test_jobs);
         std::vector<std::string> unchecked;
-        if (!results || !differences(base, *results, unchecked).empty() || !unchecked.empty()) return false;
+        if (!results || !differences(base, *results, unchecked).empty() || !unchecked.empty() || !newly_passing(base, *results).empty()) return false;
         for (auto& x : group)
             if (x.setting.id != SettingId::reverse_init || x.reach.files > 0) nothing_changed(x);
         return true;
@@ -482,6 +488,14 @@ private:
             add(f.command, t.test_command(limit_, 1, d.name));
             f.command.push_back("--output-on-failure");
             (is_finding(f.kind) ? x.findings : x.doubtful).push_back(std::move(f));
+        }
+        // The mistake can sit in the normal build: a test that always fails there and always passes here.
+        for (const auto& name : newly_passing(base, results.value_or(std::vector<TestResult>()))) {
+            if (static_cast<int>(x.passes_only_here.size()) >= o_.max_repeat_tests) break;
+            auto passed = [](const TestResult& r) { return r.outcome == Outcome::passed; };
+            const auto& a = normal_repeat(name);
+            auto b = repeat(t, x.setting.env, name, limit_);
+            if (std::none_of(a.begin(), a.end(), passed) && std::all_of(b.begin(), b.end(), passed)) x.passes_only_here.push_back(name);
         }
         if (this_arch == Arch::x86_64 && s.id == SettingId::contraction && !x.findings.empty()) blame_fusing(x, t);
         finish(x, t);

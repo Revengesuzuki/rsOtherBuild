@@ -63,6 +63,7 @@ std::string result_line(const SettingResult& s) {
     if (slow) p.push_back(count(slow, "slow test", "slow tests") + " ran out of time");
     if (unsteady) p.push_back(count(unsteady, "unsteady test", "unsteady tests"));
     if (!s.not_repeated.empty()) p.push_back(std::to_string(s.not_repeated.size()) + " more failed and were not repeated");
+    if (!s.passes_only_here.empty()) p.push_back(count(s.passes_only_here.size(), "test that fails normally passes", "tests that fail normally pass") + " here");
     if (s.ran < s.expected) p.push_back(std::to_string(s.expected - s.ran) + " of " + std::to_string(s.expected) + " did not run");
     if (s.incomplete_build && !no_build) p.push_back("some files did not build: " + s.error);
     if (s.reach.applied < s.reach.files) {
@@ -169,6 +170,7 @@ std::string text_report(const Report& r) {
             out += "  what was changed: " + change(s) + "\n";
         }
         for (const auto& f : s.doubtful) out += "\n" + f.test + " is " + kind_name(f.kind) + " with " + s.setting.name + ", not counted\n" + indent(finding_detail(f, s.setting.name), "  ");
+        if (!s.passes_only_here.empty()) out += "\n" + join(s.passes_only_here, ", ") + (s.passes_only_here.size() == 1 ? " fails in the normal build and passes with " : " fail in the normal build and pass with ") + s.setting.name + "\n  what was changed: " + change(s) + "\n";
         if (!s.not_repeated.empty()) out += "\n" + s.setting.name + ", failed once and not repeated: " + join(s.not_repeated, ", ") + "\n";
     }
     return out + "\n" + summary(r) + "\n";
@@ -180,6 +182,8 @@ std::string markdown_report(const Report& r) {
     out += plain(summary(r)) + " " + plain(normal_line(r)) + "\n\n| Setting | Result |\n|---|---|\n";
     for (const auto& s : r.settings) out += "| `" + s.setting.name + "` | " + plain(result_line(s)) + " |\n";
     if (std::string t = shared_build(r); !t.empty()) out += "\n" + plain(t) + "\n";
+    for (const auto& s : r.settings)
+        if (!s.passes_only_here.empty()) out += "\nThese fail in the normal build and pass with `" + s.setting.name + "`: " + plain(join(s.passes_only_here, ", ")) + "\n";
     for (const auto& s : r.settings)
         for (const auto& f : s.findings) {
             out += "\n### " + plain(f.test) + " " + kind_name(f.kind) + " with `" + s.setting.name + "`\n\n";
@@ -207,7 +211,7 @@ std::string json_report(const Report& r) {
         for (size_t k = 0; k < s.findings.size(); ++k) out += (k ? ",\n       " : "") + finding_json(s.findings[k]);
         out += "],\n     \"not_counted\": [";
         for (size_t k = 0; k < s.doubtful.size(); ++k) out += (k ? ",\n       " : "") + finding_json(s.doubtful[k]);
-        out += "], \"not_repeated\": " + strings(s.not_repeated) + ", \"together\": " + strings(s.together) + ", \"configure\": " + strings(s.configure_command) + ", \"build\": " + strings(s.build_command) + "}";
+        out += "], \"passes_only_here\": " + strings(s.passes_only_here) + ", \"not_repeated\": " + strings(s.not_repeated) + ", \"together\": " + strings(s.together) + ", \"configure\": " + strings(s.configure_command) + ", \"build\": " + strings(s.build_command) + "}";
     }
     return out + "\n  ]\n}\n";
 }

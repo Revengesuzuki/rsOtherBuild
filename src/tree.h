@@ -14,6 +14,7 @@ struct Tree {
     std::filesystem::path dir;
     std::filesystem::path normal_dir;  // the normal build, whose cache has the default flags
     std::filesystem::path logs;  // <logs>/<name>.configure.log and so on
+    std::filesystem::path tests;  // folder inside `dir` that ctest starts from, empty for the top
     std::string name;
     std::string cc, cxx;
     std::vector<std::string> cflags, cxxflags, ldflags;
@@ -37,6 +38,9 @@ struct Tree {
     std::vector<std::string> test_command(double timeout, int test_jobs, const std::string& test) const;
 
     std::filesystem::path log(const std::string& step) const { return logs / (name + "." + step + ".log"); }
+    // Folders of the build that ctest can start from: the top one, or those of a project that
+    // calls enable_testing() further down only.
+    std::vector<std::filesystem::path> test_folders() const;
     static std::string cache(const std::filesystem::path& build_dir, const std::string& variable);
 };
 
