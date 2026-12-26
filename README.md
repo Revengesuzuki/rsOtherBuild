@@ -162,7 +162,7 @@ The job fails if there is a finding, and the result appears in the job summary. 
 
 Tests that share files should not run at the same time, so the tool runs one test at a time unless you pass `--test-jobs`.
 
-How much it does see was tried on 16 projects that had once fixed a mistake of this kind. Version 0.2.0 reported 6 of the 16. Most of the others need a different machine or compiler version to show.
+How much it does see was tried on 16 projects that had once fixed a mistake of this kind. Version 0.2.0 found 6 of the 16 mistakes and missed 7. In the other 3 it reported the mistake, but went on reporting it after the fix.
 
 [PLAN.md](PLAN.md) has the details of that trial and the measurements behind the choices made here.
 
