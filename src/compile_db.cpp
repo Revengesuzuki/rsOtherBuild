@@ -94,6 +94,11 @@ State state_of(const Setting& s, const CompileCommand& c, const FuseProbe& probe
             bool on = f == "-ftrivial-auto-var-init=pattern";
             return {on, on ? "" : f};
         }
+        case SettingId::no_asserts: {
+            std::string f = last_flag(c.argv, [](const std::string& a) { return a == "-DNDEBUG" || starts(a, "-DNDEBUG=") || a == "-UNDEBUG"; });
+            bool on = !f.empty() && f != "-UNDEBUG";
+            return {on, on ? "" : f};
+        }
         case SettingId::contraction: return contraction_state(s, c, probe);
         default: return {};
     }

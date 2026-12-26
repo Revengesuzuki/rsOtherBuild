@@ -14,6 +14,7 @@ First release target: 10 January 2027. Final release: 23 January 2027.
 | `fused-math` (on ARM `split-math`) | `a*b+c` may be computed with a single rounding, or on ARM never is | yes |
 | `other-compiler` | Clang in place of GCC, or GCC in place of Clang | yes |
 | `reverse-init` | globals in different source files are set up in the opposite order | yes |
+| `no-asserts` | `assert` is compiled out, as in a CMake release build | yes |
 
 The standard leaves four of these to the compiler: the sign of `char`, fused arithmetic, the order in which arguments are evaluated, and the order in which globals in different files are set up. The two memory settings expose reads of memory nobody wrote, which the standard does not allow in the first place.
 
@@ -26,7 +27,9 @@ The standard leaves four of these to the compiler: the sign of `char`, fused ari
 3. A test that finishes quickly in the normal build and runs into the time limit every time under a setting is reported as a hang. A test that was already slow is reported as too slow, which is not a finding.
 4. If the project's own flags come later on the command line and cancel a setting, the setting is reported as not applied.
 5. A setting that does not configure or build is reported as such, with the first error.
-6. Anything that was not checked is never called passed.
+6. A file that compiles normally and stops the build under `unsigned-char` or `signed-char` is a finding. Under other settings a failed build is only mentioned.
+7. Flags that the user passes come after the flags of a setting, so they win.
+8. Anything that was not checked is never called passed.
 
 The exit code is 1 when there is at least one finding.
 
@@ -117,6 +120,61 @@ A project is left out, with the reason counted, if it does not configure or buil
 
 If nothing is caught, that is the result and the rule stays as it is.
 
+### Result with version 0.2.0
+
+16 of the 28 projects could be used. All runs used `--fast`.
+
+| Kind | Used | Caught | Found before and after the fix | Missed |
+|---|---|---|---|---|
+| sign of `char` | 6 | 5 | 1 | 0 |
+| arithmetic | 5 | 1 | 2 | 2 |
+| unset memory | 2 | 0 | 0 | 2 |
+| optimisation | 1 | 0 | 0 | 1 |
+| assertions switched off | 2 | 0 | 0 | 2 |
+| all | 16 | 6 | 3 | 7 |
+
+So the tool caught 6 known bugs, each in the test that the entry is about. The prediction was too high for arithmetic and unset memory. It was too low for one of the build failures, where failing tests gave the bug away.
+
+Found before and after the fix, and therefore not counted as caught:
+
+- The changelog of the next version of one project says that the fix had not worked, and the tool said the same. With the later fix the finding is gone.
+- One project raised a tolerance, but not far enough for fused arithmetic on x86-64.
+- One fix is a compiler flag given from outside. The tool put its own flag after it and so undid the fix. That was a mistake in the tool.
+
+Missed:
+
+- Three fixes help a machine that was not there. Two raise a tolerance or change a flag for one other architecture only, and one bug needs 32-bit integers.
+- One entry is about a compiler version, and its tests already use every instruction of the CPU, so `fused-math` had nothing to add. The report said so.
+- One is about memory whose lifetime has ended. It has no visible effect with the compilers used here.
+- Two are about builds without asserts, for which there was no setting.
+
+Left out, 12:
+
+| Reason | Projects |
+|---|---|
+| no CTest suite, or the test in question is not part of it | 5 |
+| tests need a build target of their own, which the tool could not build | 3 |
+| does not compile with current libraries | 1 |
+| no CMake files in the archive | 1 |
+| more than 15 minutes for one build | 1 |
+| the test in question already fails in the normal build | 1 |
+
+Three projects also showed differences that have nothing to do with their entry and that are the same before and after. They are not named here and nobody was told.
+
+### What changed because of it
+
+Each change started with a test that failed.
+
+- `no-asserts` is a new setting. It catches one of the two missed entries: a test failed because work was done inside an `assert`. It never shares a build with `--fast`, because without asserts the tests would no longer notice the other settings.
+- `--target` builds a separate test target, and the tool says so when test programs are missing. One of the three projects above was then checked in full and showed no difference: its fix raises a tolerance for 32-bit ARM. Another takes so long to build that it was not finished, and the third was not tried again.
+- The user's own flags come last now. The entry fixed by a flag is reported as "not applied" after the fix, which makes it caught.
+- A build that fails only where `char` has the other sign counts as a finding.
+- The report gives the reason when a test dies, such as SEGFAULT. Some of the findings above had no output at all.
+
+With these changes 8 of the 16 are caught. That number is not a blind result, since the changes were made after looking at these projects.
+
+A setting for `-O0` or `-O3` was not added. The two entries about optimisation were also built by hand with both, and nothing changed.
+
 ## ARM
 
 Compilers were asked, not only their manuals. On 64-bit ARM Linux with GCC 13 and Clang 18:
@@ -138,7 +196,7 @@ A short trial on a GitHub runner with macOS 15 on Apple Silicon, on 26 December 
 | `dirty-heap` | `MallocPreScribble=1` left new memory at zero |
 | `reverse-init` | Apple's linker has no option for it |
 
-Two of six settings have no known way there and there is no Mac to develop on, so macOS stays unsupported.
+Two of the six settings of version 0.2.0 have no known way there and there is no Mac to develop on, so macOS stays unsupported.
 
 ## Decisions
 

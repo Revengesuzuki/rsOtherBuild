@@ -45,7 +45,11 @@ std::vector<std::string> Tree::configure_command() const {
 
 std::vector<std::string> Tree::build_command() const {
     // keep going, so that one broken file does not hide the other tests
-    std::vector<std::string> c = {"cmake", "--build", dir.string(), "-j", std::to_string(jobs), "--"};
+    std::vector<std::string> c = {"cmake", "--build", dir.string(), "-j", std::to_string(jobs)};
+    if (!targets.empty()) { c.push_back("--target"); c.push_back("all"); }
+    for (const auto& t : targets)
+        if (t != "all") c.push_back(t);
+    c.push_back("--");
     if (generator == "Ninja") { c.push_back("-k"); c.push_back("0"); }
     else c.push_back("-k");
     return c;

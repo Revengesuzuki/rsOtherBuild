@@ -11,6 +11,7 @@ enum class Kind {
     hang,      // quick in the normal build, never finishes with the setting
     too_slow,  // ran out of time, but it was slow to begin with
     unsteady,  // the repeats did not agree
+    no_build,  // compiles in the normal build and not with the setting
 };
 
 bool is_finding(Kind k);

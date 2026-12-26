@@ -68,6 +68,7 @@ static const std::map<std::string, std::function<void()>> cases = {
         // Clang also sets this global up at compile time, so it may or may not differ
         EXPECT(g.found("other-compiler").find("order:fails") != std::string::npos);
         EXPECT_EQ(g.found("reverse-init"), "globals:fails");
+        EXPECT_EQ(g.found("no-asserts"), "work_in_assert:fails");
         EXPECT(g.text.find("GLIBC_TUNABLES=glibc.malloc.perturb=165 ctest") != std::string::npos);
         // what the report tells the reader to run has to exist
         for (const std::string& kept : {std::string("normal"), other_char, std::string("reverse-init")}) EXPECT(fs::exists(g_dir / "work" / kept / "CTestTestfile.cmake"));
@@ -77,7 +78,7 @@ static const std::map<std::string, std::function<void()>> cases = {
         EXPECT_EQ(g.code, 0);
         EXPECT(g.json["complete"].boolean);
         for (const Json& s : g.json["settings"].array) EXPECT_EQ(s["status"].string, "no difference");
-        EXPECT_EQ(g.json["settings"].array.size(), 6u);
+        EXPECT_EQ(g.json["settings"].array.size(), 7u);
         EXPECT(!fs::exists(g_dir / "work" / "normal"));
     }},
     {"not_applied", [] {
@@ -134,12 +135,20 @@ static const std::map<std::string, std::function<void()>> cases = {
         EXPECT(g.text.find("unsteady, left out: every_other_run") != std::string::npos);
     }},
     {"build_fails", [] {
+        // code that compiles only where char is as usual will not compile on the other kind of machine
         Got g = check("nobuild", only_char);
-        EXPECT_EQ(g.code, 0);
-        EXPECT_EQ(g.status(other_char), "partly checked");
+        EXPECT_EQ(g.code, 1);
+        EXPECT_EQ(g.status(other_char), "found");
+        EXPECT_EQ(g.found(other_char), "assumes_signed.cpp:does not build");
+        EXPECT(g.text.find("assumes_signed.cpp does not build with " + other_char) != std::string::npos);
+        EXPECT(fs::exists(g_dir / "work" / other_char / "CTestTestfile.cmake"));
+        // another compiler has other warnings and other gaps, so there it is only mentioned
+        Got c = check("needs_gcc", {"--only", "other-compiler"});
+        EXPECT_EQ(c.code, 0);
+        EXPECT_EQ(c.status("other-compiler"), "partly checked");
         EXPECT_EQ(g.setting(other_char)["tests_run"].number, 1.0);
         EXPECT(!g.setting(other_char)["built_fully"].boolean);
-        EXPECT(g.text.find("some files did not build") != std::string::npos);
+        EXPECT(g.text.find("does not build only here") != std::string::npos);
         EXPECT(g.setting(other_char)["error"].string.find("char has to be as usual") != std::string::npos);
         g = check("noconfigure", only_char);
         EXPECT_EQ(g.code, 0);
@@ -179,7 +188,7 @@ static const std::map<std::string, std::function<void()>> cases = {
         // a program that a test leaves behind is not one that should have been linked with LLD
         EXPECT_EQ(check("leaves_a_program", {"--fast"}).setting("reverse-init")["files"].number, 1.0);
         // a file that does not build is still reported
-        EXPECT_EQ(check("nobuild", {"--fast"}).status(other_char), "partly checked");
+        EXPECT_EQ(check("nobuild", {"--fast"}).found(other_char), "assumes_signed.cpp:does not build");
     }},
     {"ccache", [] {
         if (rsob::find_program("ccache").empty()) { EXPECT_EQ(check("clean", {"--ccache"}).code, 2); return; }
@@ -191,9 +200,22 @@ static const std::map<std::string, std::function<void()>> cases = {
         EXPECT_EQ(g.found(other_math), "fused:fails");
         EXPECT_EQ(g.found("reverse-init"), "globals:fails");
         for (const Json& s : g.json["settings"].array) EXPECT_EQ(s["files"].number, s["files_applied"].number);
-        // reverse-init only links differently, so its eight files come from the normal build
+        // reverse-init only links differently, so its nine files come from the normal build
         std::string stats = rsob::capture({"ccache", "--print-stats"});
-        EXPECT(stats.find("direct_cache_hit\t8") != std::string::npos);
+        EXPECT(stats.find("direct_cache_hit\t9") != std::string::npos);
+    }},
+    {"separate_target", [] {
+        Got g = check("separate_target", only_char);
+        EXPECT_EQ(g.code, 2);
+        EXPECT(g.text.find("1 test could not start because its program was not built") != std::string::npos);
+        EXPECT(g.text.find("--target") != std::string::npos);
+        EXPECT_EQ(check("separate_target", {"--only", other_char, "--target", "build_tests"}).found(other_char), "sign:fails");
+        EXPECT_EQ(check("separate_target", {"--fast", "--target", "all", "--target", "build_tests"}).found(other_char), "sign:fails");
+        // the command to repeat the build has the target too
+        g = check("separate_target", {"--only", other_char, "--target", "build_tests"});
+        std::string build;
+        for (const Json& a : g.setting(other_char)["build"].array) build += a.string + " ";
+        EXPECT(build.find("--target all build_tests ") != std::string::npos);
     }},
     {"names_of_the_other_kind", [] {
         // one command line for both kinds of machine
@@ -223,18 +245,42 @@ static const std::map<std::string, std::function<void()>> cases = {
         Got g = check("names", only_char);
         EXPECT_EQ(g.found(other_char), "a.b [x](1)+:fails a.b [x](1)+ $5 c|d:fails");
     }},
-    {"asserts_stay_on", [] { EXPECT_EQ(check("asserts", only_char).found(other_char), "asserts:fails"); }},
+    {"asserts_stay_on", [] {
+        EXPECT_EQ(check("asserts", only_char).found(other_char), "asserts:fails");
+        // switching asserts off in the shared build would hide this
+        EXPECT_EQ(check("asserts", {"--fast"}).found(other_char), "asserts:fails");
+    }},
+    {"crash", [] {
+        // a test that dies has nothing to say, so the report has to
+        Got g = check("crash", only_char);
+        EXPECT_EQ(g.found(other_char), "crashes:fails");
+        EXPECT(g.text.find(other_char + ": failed 3 of 3 (SEGFAULT)") != std::string::npos);
+        EXPECT_EQ(g.setting(other_char)["findings"].array.at(0)["reason"].string, "SEGFAULT");
+        EXPECT(check("planted", only_char).text.find(other_char + ": failed 3 of 3\n") != std::string::npos);
+    }},
+    {"no_asserts", [] {
+        const std::vector<std::string> only = {"--only", "no-asserts"};
+        EXPECT_EQ(check("keeps_asserts", only).status("no-asserts"), "not applied");
+        Got g = check("clean", only, {"-DCMAKE_BUILD_TYPE=Release"});
+        EXPECT_EQ(g.status("no-asserts"), "same as normal");
+        // a test that is nothing but asserts passes without checking anything
+        EXPECT_EQ(check("asserts", only).status("no-asserts"), "no difference");
+    }},
     {"repeat_limit", [] {
         Got g = check("many", {"--only", other_char, "--max-repeat", "2"});
         EXPECT_EQ(g.found(other_char), "sign1:fails sign2:fails");
         EXPECT_EQ(g.setting(other_char)["not_repeated"].array.size(), 3u);
     }},
     {"own_flags_are_kept", [] {
-        // the flags the user passes stay next to ours
+        // the flags the user passes stay, and win: whoever builds with -fsigned-char has settled the question
+        for (const char* options : {"--strict", "--fast"}) {
+            Got pinned = check("planted", {"--only", other_char, "--only", "stack-pattern", options}, {std::string("-DCMAKE_CXX_FLAGS=-f") + (arm ? "unsigned" : "signed") + "-char"});
+            EXPECT_EQ(pinned.status(other_char), "not applied");
+        }
         Got g = check("planted", only_char, {"-DCMAKE_CXX_FLAGS=-DMINE=1"});
         std::string all;
         for (const Json& a : g.setting(other_char)["configure"].array) all += a.string + "\n";
-        EXPECT(all.find("-DCMAKE_CXX_FLAGS=-DMINE=1 -f" + other_char + "\n") != std::string::npos);
+        EXPECT(all.find("-DCMAKE_CXX_FLAGS=-f" + other_char + " -DMINE=1\n") != std::string::npos);
     }},
     {"missing_compiler", [] {
         Got g = check("clean", {"--only", "other-compiler", "--other-cxx", "/no/such/compiler"});

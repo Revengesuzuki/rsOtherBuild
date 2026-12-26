@@ -24,6 +24,8 @@ in every build and lists the tests that pass normally and fail only there.
   --only NAME          check this setting only (repeat for more)
   --skip NAME          leave this setting out (repeat for more)
   --list               show the settings and stop
+  --target NAME        build this target too, for projects that keep their tests out
+                       of a plain build (repeat for more)
   --work DIR           where to build (default: ./rsotherbuild-work)
   --keep               keep every build folder, not just those with a finding
   -j, --jobs N         build jobs (default: number of CPUs)
@@ -103,6 +105,7 @@ int run(int argc, char** argv) {
         }
         else if (a == "--only") o.only.push_back(setting());
         else if (a == "--skip") o.skip.push_back(setting());
+        else if (a == "--target") o.targets.push_back(value());
         else if (a == "--work") o.work = value();
         else if (a == "--keep") o.keep = true;
         else if (a == "--fast") o.fast = true;

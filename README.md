@@ -9,10 +9,10 @@ while ((c = fgetc(f)) != EOF) { /* ... */ }
 
 On an ordinary PC this loop ends. On ARM Linux, where plain `char` is unsigned, it never does. The C++ standard allows both. A test suite that only ever runs with one compiler, on one kind of machine, has no way to notice.
 
-rsOtherBuild takes a CMake project and builds it again under six other settings. It runs the CTest suite you already have in each build, and names the tests that pass normally and break under one of them:
+rsOtherBuild takes a CMake project and builds it again under seven other settings. It runs the CTest suite you already have in each build, and names the tests that pass normally and break under one of them:
 
 ```console
-$ rsotherbuild demo
+$ rsotherbuild example
 Normal build with g++ (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0: 2 tests pass twice.
 
   dirty-heap      no difference in 2 tests
@@ -21,6 +21,7 @@ Normal build with g++ (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0: 2 tests pass twic
   fused-math      no difference in 2 tests
   other-compiler  no difference in 2 tests
   reverse-init    no difference in 2 tests
+  no-asserts      no difference in 2 tests
 
 read_settings hangs with unsigned-char
   normal build: passed 3 of 3, up to 0.0 s
@@ -37,7 +38,11 @@ You don't change your tests or link anything into them.
 
 Linux with glibc, on x86-64 and on 64-bit ARM. It does not build on Windows or macOS.
 
-You need CMake 3.21 or newer, and GCC or Clang for your project. Two settings need more: `other-compiler` wants both GCC and Clang, and `reverse-init` wants LLD. Without them those two are listed as not available and the rest still runs.
+You need CMake 3.21 or newer, and GCC or Clang for your project. Two settings need more: `other-compiler` wants both GCC and Clang, and `reverse-init` wants LLD. Without them those two are listed as not available and the rest still runs. On Ubuntu this installs everything:
+
+```sh
+sudo apt install cmake g++ clang lld
+```
 
 It was tested with GCC 13, Clang 18.1, LLD 18 and CMake 3.28 and 3.31 on Ubuntu 24.04. On ARM the full test suite passes on a GitHub runner, and three real projects were checked under emulation.
 
@@ -46,8 +51,8 @@ It was tested with GCC 13, Clang 18.1, LLD 18 and CMake 3.28 and 3.31 on Ubuntu 
 Each [release](https://github.com/Revengesuzuki/rsOtherBuild/releases) has an archive for x86-64 and one for ARM. The program inside is a single file with no libraries to install:
 
 ```sh
-tar xzf rsotherbuild-0.2.0-linux-x86_64.tar.gz
-./rsotherbuild-0.2.0-linux-x86_64/bin/rsotherbuild path/to/project
+tar xzf rsotherbuild-0.3.0-linux-x86_64.tar.gz
+./rsotherbuild-0.3.0-linux-x86_64/bin/rsotherbuild path/to/project
 ```
 
 To build it yourself you need a C++20 compiler:
@@ -58,12 +63,18 @@ cmake --build build
 ./build/rsotherbuild path/to/project
 ```
 
-The folder `example` holds the small project from the top of this page.
+The folder `example` in this repository holds the small project from the top of this page. It takes about two minutes, because the tool waits four times for a test that never ends.
 
 Arguments for your project's own CMake go after `--`:
 
 ```sh
 rsotherbuild path/to/project -- -DMYLIB_TESTS=ON
+```
+
+Some projects keep their tests out of a plain build. If the tool says that test programs were not built, name the target that builds them:
+
+```sh
+rsotherbuild path/to/project --target build_tests
 ```
 
 Builds go to `rsotherbuild-work` in the current folder. Trees with nothing to look at are deleted at the end. The tool does not write to your source folder, though your own CMake files and tests might.
@@ -72,12 +83,12 @@ Builds go to `rsotherbuild-work` in the current folder. Trees with nothing to lo
 
 ### Time
 
-Every setting except `dirty-heap` is a full build. On 53 projects a complete run took about six times as long as the normal build and its two test runs. Two options shorten it:
+Every setting except `dirty-heap` is a full build. On 53 projects a complete run took about six times as long as the normal build and its two test runs, and that was with one setting fewer. Two options shorten it:
 
-- `--fast` first puts every setting that only adds flags into one build. If all tests pass there, those settings are done. If one fails, they are built one by one as usual, so a finding still names one setting. It cut the time by 48% on eight projects without a finding. With a finding it takes longer than a normal run. Two settings could in theory hide each other's effect in the shared build, which is why it is not the default.
+- `--fast` first puts every setting that only adds flags into one build. `other-compiler` and `no-asserts` still get their own. If all tests pass in the shared build, its settings are done. If one fails, they are built one by one as usual, so a finding still names one setting. It cut the time by 48% on eight projects without a finding. With a finding it takes longer than a normal run. Two settings could in theory hide each other's effect in the shared build, which is why it is not the default.
 - `--ccache` compiles through [ccache](https://ccache.dev). The first run was 16% faster on the same eight projects, a second run on unchanged code 73%.
 
-## The six settings
+## The seven settings
 
 On x86-64:
 
@@ -89,8 +100,11 @@ On x86-64:
 | `fused-math` | `-march=x86-64-v3 -ffp-contract=fast` | exact comparisons of floating point results |
 | `other-compiler` | Clang for GCC, or GCC for Clang | reliance on the order in which arguments are evaluated |
 | `reverse-init` | LLD with `--shuffle-sections=.init_array*=-1` | a global that needs another file's global to be ready |
+| `no-asserts` | `-DNDEBUG` | work that is done inside an `assert` |
 
 `dirty-heap` and `stack-pattern` don't stand for a different platform. They make reads of unset memory visible, and such a read is a mistake everywhere.
+
+`no-asserts` is what CMake does by default in a Release build. The other builds leave asserts on, because many test suites are made of them. A test like that checks nothing under `no-asserts` and passes.
 
 On ARM Linux plain `char` is already unsigned, and compilers fuse `a*b+c` without being asked. Two settings are turned around there, so the tests see what an x86 machine does:
 
@@ -108,6 +122,8 @@ If a test fails with `fused-math`, one more build with the same CPU flags and no
 The normal build runs its tests twice, and only tests that pass both times are compared. When one of them fails under a setting, it runs three more times on its own in both builds. It is reported if it passes every time in one and fails every time in the other.
 
 A test that finishes quickly and then runs into the time limit under a setting is reported as a hang. If it was already slow, it is listed but not counted. So is a test whose repeats disagree.
+
+A file that compiles normally and stops the build under `unsigned-char` is reported too, since it won't compile on ARM either. Under the other settings a failed build is only mentioned.
 
 Whatever kept a test from being checked is spelled out:
 
@@ -129,7 +145,7 @@ A difference is not always a bug in your program. The test itself may be too str
 runs-on: ubuntu-24.04  # or ubuntu-24.04-arm
 steps:
   - uses: actions/checkout@v5
-  - uses: Revengesuzuki/rsOtherBuild@main
+  - uses: Revengesuzuki/rsOtherBuild@v0.3.0
     with:
       cmake-args: |
         -DMYLIB_TESTS=ON
@@ -146,7 +162,9 @@ The job fails if there is a finding, and the result appears in the job summary. 
 
 Tests that share files should not run at the same time, so the tool runs one test at a time unless you pass `--test-jobs`.
 
-[PLAN.md](PLAN.md) has the measurements behind these choices and their limits.
+How much it does see was tried on 16 projects that had once fixed a mistake of this kind. Version 0.2.0 found 6 of the 16 mistakes and missed 7. In the other 3 it reported the mistake, but went on reporting it after the fix.
+
+[PLAN.md](PLAN.md) has the details of that trial and the measurements behind the choices made here.
 
 ## License
 

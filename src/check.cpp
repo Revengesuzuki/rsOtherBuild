@@ -90,12 +90,25 @@ std::vector<std::string> flags_of(std::vector<std::string>& args, const std::str
 
 void add(std::vector<std::string>& to, const std::vector<std::string>& from) { to.insert(to.end(), from.begin(), from.end()); }
 
+// In front of the user's own flags, so that a later one of theirs still wins.
+void add_before(std::vector<std::string>& to, const std::vector<std::string>& from) { to.insert(to.begin(), from.begin(), from.end()); }
+
 std::string tail(const std::string& text, size_t lines) {
     auto all = split_lines(printable(trim(text)));
     if (all.size() > lines) all.erase(all.begin(), all.end() - static_cast<long>(lines));
     for (auto& l : all)
         if (l.size() > 300) l = printable(l.substr(0, 300)) + " [cut]";
     return join(all, "\n");
+}
+
+// The file a compiler error starts with, relative to the project.
+std::string file_in_error(const std::string& error, const fs::path& source) {
+    size_t colon = error.find(':');
+    fs::path file = error.substr(0, colon);
+    if (colon == error.npos || !file.has_extension() || error.find(' ') < colon) return "the project";
+    if (!file.is_absolute()) return file.string();
+    fs::path relative = file.lexically_relative(source);
+    return relative.empty() || *relative.begin() == ".." ? file.string() : relative.string();
 }
 
 class Checker {
@@ -166,6 +179,7 @@ private:
         if (ld.empty()) ld = env_or("LDFLAGS");
         if (!ld.empty()) base_.ldflags = {ld};
         base_.cmake_args = args;
+        base_.targets = o_.targets;
         base_.generator = find_program("ninja").empty() ? "Unix Makefiles" : "Ninja";
         base_.jobs = o_.jobs > 0 ? o_.jobs : static_cast<int>(std::max(1u, std::thread::hardware_concurrency()));
         base_.build_timeout = o_.build_timeout;
@@ -197,10 +211,12 @@ private:
         auto one = base_.run_tests({}, o_.test_timeout, o_.test_jobs);
         auto two = base_.run_tests({}, o_.test_timeout, o_.test_jobs);
         if (one && two) r.baseline = split_baseline(*one, *two);
+        if (one) r.not_built_tests = static_cast<size_t>(std::count_if(one->begin(), one->end(), [](const TestResult& t) { return t.outcome == Outcome::not_run && t.output.find("Unable to find ") != std::string::npos; }));
         limit_ = limit_for(r.baseline.slowest, o_.test_timeout);
         if (r.baseline.steady.empty()) {
             r.error = one && !one->empty() ? "No test passes twice in the normal build, so there is nothing to compare." : "CTest found no tests in the normal build.";
             if (r.normal_incomplete) r.error += " The build had errors: " + r.normal_error;
+            if (r.not_built_tests > 0) r.error += "\n" + not_built_hint(r.not_built_tests);
             r.error += "\nLogs: " + base_.logs.string();
             return false;
         }
@@ -252,7 +268,8 @@ private:
                     return gave_up(x, Status::not_available, "this C library does not fill new memory when asked");
                 return false;
             }
-            case SettingId::char_sign: return false;
+            case SettingId::char_sign:
+            case SettingId::no_asserts: return false;
             case SettingId::stack_pattern:
                 if (!rsob::run({{cxx_, x.setting.flags[0], "-fsyntax-only", "-x", "c++", "/dev/null"}, {}, {}, {}, 60}).ok())
                     return gave_up(x, Status::not_available, "the compiler does not know " + x.setting.flags[0]);
@@ -309,6 +326,8 @@ private:
         std::vector<std::string> names, flags;
         for (const Setting& s : all_settings()) {
             if (!wanted(s) || !s.rebuild || s.id == SettingId::other_compiler) continue;
+            // without asserts the tests would no longer notice what the other settings do
+            if (s.id == SettingId::no_asserts) continue;
             SettingResult x;
             x.setting = s;
             if (unavailable(x, t)) continue;
@@ -320,8 +339,8 @@ private:
         if (group.size() < 2) return;
         say_("together: " + join(names, ", "));
         double t0 = now();
-        add(t.cflags, flags);
-        add(t.cxxflags, flags);
+        add_before(t.cflags, flags);
+        add_before(t.cxxflags, flags);
         drop(t);
         bool ok = try_together(group, t, flags, base);
         for (auto& x : group) {
@@ -379,8 +398,8 @@ private:
         if (s.rebuild) {
             t.dir = work_ / s.name;
             drop(t);
-            add(t.cflags, s.flags);
-            add(t.cxxflags, s.flags);
+            add_before(t.cflags, s.flags);
+            add_before(t.cxxflags, s.flags);
             add(t.ldflags, x.setting.ldflags);
             bool ok = t.configure();
             bool from_commands = s.id != SettingId::reverse_init;
@@ -406,6 +425,16 @@ private:
             if (!t.build() && !normal_incomplete_) {
                 x.incomplete_build = true;
                 x.error = first_error(read_file(t.log("build")));
+                // On the other kind of machine the same code stops the build. Another compiler has
+                // its own warnings and gaps, so for that one it is not a finding.
+                if (s.id == SettingId::char_sign && !x.error.empty()) {
+                    Finding f;
+                    f.test = file_in_error(x.error, base_.source);
+                    f.kind = Kind::no_build;
+                    f.output = x.error;
+                    f.command = t.build_command();
+                    x.findings.push_back(std::move(f));
+                }
                 if (x.error.empty()) x.error = "see " + t.log("build").string();
             }
             if (!from_commands) {
@@ -422,6 +451,7 @@ private:
         auto diff = differences(base, results.value_or(std::vector<TestResult>()), unchecked);
         x.ran = x.expected - static_cast<int>(unchecked.size());
         if (x.ran == 0) {
+            if (!x.findings.empty()) return x;
             x.status = Status::not_built;
             if (x.error.empty()) x.error = first_error(read_file(t.log("build")));
             if (x.error.empty()) x.error = "ctest ran none of the tests, see " + t.log("test").string();
@@ -446,6 +476,7 @@ private:
                 f.changed_seconds = std::max(f.changed_seconds, r.seconds);
             }
             f.output = tail(b.back().outcome == Outcome::passed ? d.output : b.back().output, 30);
+            f.reason = printable(b.back().reason);
             if (!x.setting.env.empty()) f.command.push_back("env");
             for (const auto& [k, v] : x.setting.env) f.command.push_back(k + "=" + v);
             add(f.command, t.test_command(limit_, 1, d.name));
@@ -465,8 +496,8 @@ private:
         drop(t);
         t.cflags = base_.cflags;
         t.cxxflags = base_.cxxflags;
-        add(t.cflags, fused_math_control_flags());
-        add(t.cxxflags, fused_math_control_flags());
+        add_before(t.cflags, fused_math_control_flags());
+        add_before(t.cxxflags, fused_math_control_flags());
         if (!t.config_flags.empty()) t.config_flags = fused_math_control_flags();
         if (!t.configure() || !t.build()) {
             x.note = "the control build without fusing failed, so the CPU instructions of x86-64-v3 are not ruled out";
@@ -499,6 +530,10 @@ private:
 };
 
 }  // namespace
+
+std::string not_built_hint(size_t tests) {
+    return std::to_string(tests) + (tests == 1 ? " test could not start because its program was" : " tests could not start because their programs were") + " not built. If the project has a separate target for its tests, name it with --target.";
+}
 
 size_t Report::findings() const {
     size_t n = 0;

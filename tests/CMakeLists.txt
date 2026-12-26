@@ -5,9 +5,9 @@ add_test(NAME unit COMMAND unit)
 add_executable(cases cases.cpp)
 target_link_libraries(cases PRIVATE rsob)
 foreach(name IN ITEMS
-    asserts_stay_on build_fails ccache clean command_line cpu_flags_to_blame fast hang markdown
-    missing_compiler names_of_the_other_kind normal_build_failures not_applied odd_test_names own_flags_are_kept partly_applied planted repeat_limit
-    same_as_normal second_route too_slow unsteady)
+    asserts_stay_on build_fails ccache clean command_line crash cpu_flags_to_blame fast hang markdown
+    missing_compiler names_of_the_other_kind no_asserts normal_build_failures not_applied odd_test_names own_flags_are_kept partly_applied planted repeat_limit
+    same_as_normal second_route separate_target too_slow unsteady)
   add_test(NAME case.${name} COMMAND cases $<TARGET_FILE:rsotherbuild> ${CMAKE_CURRENT_SOURCE_DIR}/project ${CMAKE_CURRENT_BINARY_DIR}/case ${name})
   set_tests_properties(case.${name} PROPERTIES TIMEOUT 600)
 endforeach()

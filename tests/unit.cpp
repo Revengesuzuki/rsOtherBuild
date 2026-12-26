@@ -49,7 +49,7 @@ static void junit() {
     EXPECT_THROWS(parse_junit("<testsuite><testcase name=\"a\" status=\"run\"/>"));
 }
 
-static TestResult t(Outcome o, double s = 0.1) { return {"t", o, s, ""}; }
+static TestResult t(Outcome o, double s = 0.1) { return {"t", o, s, "", ""}; }
 
 static void verdicts() {
     using O = Outcome;
@@ -72,7 +72,7 @@ static void verdicts() {
 
 static void baseline() {
     using O = Outcome;
-    auto named = [](const char* n, O o) { return TestResult{n, o, 1, ""}; };
+    auto named = [](const char* n, O o) { return TestResult{n, o, 1, "", ""}; };
     Baseline b = split_baseline({named("good", O::passed), named("bad", O::failed), named("flaky", O::passed), named("skip", O::not_run), named("gone", O::passed), named("twin", O::passed), named("twin", O::failed)},
                                 {named("good", O::passed), named("bad", O::timed_out), named("flaky", O::failed), named("skip", O::not_run), named("twin", O::passed), named("twin", O::failed)});
     EXPECT_EQ(b.steady.size(), 1u);
@@ -136,6 +136,12 @@ static void reaches() {
     r = reach(S::contraction, "", ours + "-march=x86-64 -ffp-contract=off");
     EXPECT_EQ(r.blocker, "-ffp-contract=off");
     EXPECT_EQ(r.missing, 0);
+
+    EXPECT_EQ(reach(S::no_asserts, "", "-DNDEBUG").applied, 1);
+    EXPECT_EQ(reach(S::no_asserts, "-DNDEBUG", "-DNDEBUG -DNDEBUG").already, 1);
+    EXPECT_EQ(reach(S::no_asserts, "", "-DNDEBUG -UNDEBUG").blocker, "-UNDEBUG");
+    EXPECT_EQ(reach(S::no_asserts, "", "-DNDEBUG=1").applied, 1);
+    EXPECT_EQ(reach(S::no_asserts, "", "-DNDEBUG_MORE").missing, 1);
 
     // on ARM the two settings go the other way
     constexpr Arch arm = Arch::aarch64;
