@@ -1,4 +1,4 @@
-# rsOtherBuild
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/images/art/banner-light.webp"><img width="100%" src="docs/images/art/banner-dark.webp" alt="rsOtherBuild. A chair with one leg mounted upwards."></picture>
 
 *Your C++ tests pass. Do they pass when the compiler makes another legal choice?*
 
@@ -34,6 +34,8 @@ read_settings hangs with unsigned-char
 
 You don't change your tests or link anything into them.
 
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/images/art/how-light.webp"><img width="100%" src="docs/images/art/how-dark.webp" alt="Three steps. Your tests pass in the normal build. The project is built again under other settings. Tests that break there are named."></picture>
+
 ## Where it runs
 
 Linux with glibc, on x86-64 and on 64-bit ARM. It does not build on Windows or macOS.
@@ -47,6 +49,8 @@ sudo apt install cmake g++ clang lld
 It was tested with GCC 13, Clang 18.1, LLD 18 and CMake 3.28 and 3.31 on Ubuntu 24.04. On ARM the full test suite passes on a GitHub runner, and three real projects were checked under emulation.
 
 ## Install and run
+
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/images/art/install-light.webp"><img align="right" width="110" src="docs/images/art/install-dark.webp" alt=""></picture>
 
 Each [release](https://github.com/Revengesuzuki/rsOtherBuild/releases) has an archive for x86-64 and one for ARM. The program inside is a single file with no libraries to install:
 
@@ -89,6 +93,8 @@ Every setting except `dirty-heap` is a full build. On 53 projects a complete run
 
 - `--fast` first puts every setting that only adds flags into one build. `other-compiler` and `no-asserts` still get their own. If all tests pass in the shared build, its settings are done. If one fails, they are built one by one as usual, so a finding still names one setting. It cut the time by 48% on eight projects without a finding. With a finding it takes longer than a normal run. Two settings could in theory hide each other's effect in the shared build, which is why it is not the default.
 - `--ccache` compiles through [ccache](https://ccache.dev). The first run was 16% faster on the same eight projects, a second run on unchanged code 73%.
+
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/images/art/divider-light.webp"><img width="100%" src="docs/images/art/divider-dark.webp" alt=""></picture>
 
 ## The seven settings
 
@@ -143,7 +149,11 @@ Exit codes: `0` nothing found, `1` at least one difference, `2` the check could 
 
 A difference is not always a bug in your program. The test itself may be too strict or lean on the same assumption.
 
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/images/art/divider-light.webp"><img width="100%" src="docs/images/art/divider-dark.webp" alt=""></picture>
+
 ## GitHub Action
+
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/images/art/action-light.webp"><img align="right" width="110" src="docs/images/art/action-dark.webp" alt=""></picture>
 
 ```yaml
 runs-on: ubuntu-24.04  # or ubuntu-24.04-arm
@@ -159,6 +169,8 @@ The job fails if there is a finding, and the result appears in the job summary. 
 
 ## What it can't see
 
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/images/art/limits-light.webp"><img align="right" width="110" src="docs/images/art/limits-dark.webp" alt=""></picture>
+
 - Code your tests don't run.
 - Libraries that are already compiled. Only code built by your CMake project changes. If such a library passes `char` values back and forth, `unsigned-char` can break a test that is fine on a real ARM system.
 - Flags inside the source, such as `#pragma` lines and function attributes.
@@ -171,5 +183,7 @@ How much it does see was tried on two lists of projects that had once fixed a mi
 [PLAN.md](PLAN.md) has the details of both trials and the measurements behind the choices made here.
 
 ## License
+
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/images/art/license-light.webp"><img align="right" width="110" src="docs/images/art/license-dark.webp" alt=""></picture>
 
 GPL-3.0-or-later, with the attribution terms in [NOTICE](NOTICE).
