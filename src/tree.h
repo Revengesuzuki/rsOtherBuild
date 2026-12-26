@@ -19,6 +19,7 @@ struct Tree {
     std::vector<std::string> cflags, cxxflags, ldflags;
     std::vector<std::string> config_flags;  // second route, for projects that overwrite CMAKE_CXX_FLAGS
     std::vector<std::string> cmake_args;
+    std::vector<std::string> targets;  // built besides "all"
     std::string generator;
     int jobs = 1;
     double build_timeout = 0;

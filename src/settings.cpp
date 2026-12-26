@@ -18,6 +18,7 @@ std::vector<Setting> make(Arch arch) {
         math,
         {SettingId::other_compiler, "other-compiler", "Clang in place of GCC, or GCC in place of Clang", {}, {}, {}, true, {}},
         {SettingId::reverse_init, "reverse-init", "globals in different files are set up in the opposite order", {}, {"-fuse-ld=lld", "-Wl,--shuffle-sections=.init_array*=-1"}, {}, true, {}},
+        {SettingId::no_asserts, "no-asserts", "assert() is compiled out, as in a CMake release build", {"-DNDEBUG"}, {}, {}, true, {}},
     };
 }
 

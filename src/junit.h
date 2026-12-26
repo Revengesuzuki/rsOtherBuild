@@ -12,6 +12,7 @@ struct TestResult {
     Outcome outcome = Outcome::not_run;
     double seconds = 0;
     std::string output;
+    std::string reason;  // why it failed if not by its exit code, such as SEGFAULT
 };
 
 // Reads the file ctest writes for --output-junit. Throws std::runtime_error if it is cut short.

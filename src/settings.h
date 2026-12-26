@@ -5,7 +5,7 @@
 
 namespace rsob {
 
-enum class SettingId { dirty_heap, char_sign, stack_pattern, contraction, other_compiler, reverse_init };
+enum class SettingId { dirty_heap, char_sign, stack_pattern, contraction, other_compiler, reverse_init, no_asserts };
 
 enum class Arch { x86_64, aarch64 };
 #if defined(__aarch64__)

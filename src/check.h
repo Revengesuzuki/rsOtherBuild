@@ -15,6 +15,7 @@ struct Options {
     std::filesystem::path work = "rsotherbuild-work";
     std::vector<std::string> cmake_args;
     std::vector<std::string> only, skip;
+    std::vector<std::string> targets;  // built besides "all"
     std::string cc, cxx, other_cc, other_cxx;
     int jobs = 0;
     int test_jobs = 1;
@@ -36,6 +37,7 @@ struct Finding {
     int changed_failed = 0;
     int repeats = 0;
     std::string output;      // end of what the test printed
+    std::string reason;      // such as SEGFAULT, empty for a plain failure
     std::vector<std::string> command;
 };
 
@@ -74,6 +76,7 @@ struct Report {
     std::string error;  // set when the normal build could not be used
     bool normal_incomplete = false;  // some files do not build in the normal build either
     std::string normal_error;
+    size_t not_built_tests = 0;  // tests whose program is missing in the normal build
     Baseline baseline;
     std::vector<SettingResult> settings;
     double normal_seconds = 0;
@@ -81,6 +84,9 @@ struct Report {
     size_t findings() const;
     bool complete() const;
 };
+
+// Tells the reader about --target.
+std::string not_built_hint(size_t tests);
 
 using Progress = std::function<void(const std::string&)>;
 Report check(const Options& o, const Progress& say);

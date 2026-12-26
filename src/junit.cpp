@@ -100,7 +100,10 @@ std::vector<TestResult> parse_junit(std::string_view s) {
             r.outcome = st == "run" ? Outcome::passed : st == "fail" ? Outcome::failed : Outcome::not_run;
             out.push_back(std::move(r));
         } else if (in_case && t.name == "failure" && !t.closing) {
-            if (out.back().outcome == Outcome::failed && t.attr["message"].find("Timeout") != std::string::npos) out.back().outcome = Outcome::timed_out;
+            const std::string& message = t.attr["message"];
+            if (out.back().outcome != Outcome::failed) continue;
+            if (message.find("Timeout") != std::string::npos) out.back().outcome = Outcome::timed_out;
+            else if (message != "Failed") out.back().reason = message;
         } else if (in_case && t.name == "system-out") {
             in_output = !t.closing && !t.empty;
         }

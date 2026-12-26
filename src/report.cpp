@@ -35,6 +35,7 @@ const char* kind_name(Kind k) {
         case Kind::hang: return "hangs";
         case Kind::too_slow: return "too slow";
         case Kind::unsteady: return "unsteady";
+        case Kind::no_build: return "does not build";
     }
     return "";
 }
@@ -49,7 +50,12 @@ std::string result_line(const SettingResult& s) {
         default: return std::string(status_name(s)) + ": " + s.note;
     }
     size_t fails = 0, hangs = 0, slow = 0, unsteady = 0;
-    for (const auto& f : s.findings) (f.kind == Kind::hang ? hangs : fails)++;
+    bool no_build = false;
+    for (const auto& f : s.findings) {
+        if (f.kind == Kind::no_build) no_build = true;
+        else (f.kind == Kind::hang ? hangs : fails)++;
+    }
+    if (no_build) p.push_back("does not build only here: " + s.error);
     for (const auto& f : s.doubtful) (f.kind == Kind::too_slow ? slow : unsteady)++;
     if (fails) p.push_back(count(fails, "test fails", "tests fail") + " only here");
     if (hangs) p.push_back(count(hangs, "test hangs", "tests hang") + " only here");
@@ -58,7 +64,7 @@ std::string result_line(const SettingResult& s) {
     if (unsteady) p.push_back(count(unsteady, "unsteady test", "unsteady tests"));
     if (!s.not_repeated.empty()) p.push_back(std::to_string(s.not_repeated.size()) + " more failed and were not repeated");
     if (s.ran < s.expected) p.push_back(std::to_string(s.expected - s.ran) + " of " + std::to_string(s.expected) + " did not run");
-    if (s.incomplete_build) p.push_back("some files did not build: " + s.error);
+    if (s.incomplete_build && !no_build) p.push_back("some files did not build: " + s.error);
     if (s.reach.applied < s.reach.files) {
         std::string unit = s.setting.id == SettingId::reverse_init ? " linked files" : " source files";
         std::string t = "applied to " + std::to_string(s.reach.applied) + " of " + std::to_string(s.reach.files) + unit;
@@ -88,9 +94,11 @@ std::string change(const SettingResult& s) {
 }
 
 std::string finding_detail(const Finding& f, const std::string& setting) {
+    if (f.kind == Kind::no_build) return "normal build: compiles\n" + setting + ": a compiler error";
     std::string n = std::to_string(f.repeats);
     return "normal build: passed " + std::to_string(f.normal_passed) + " of " + n + ", up to " + seconds(f.normal_seconds) + "\n" + setting + ": " +
-           (f.kind == Kind::hang || f.kind == Kind::too_slow ? "stopped after " + seconds(f.changed_seconds) + ", " : "failed ") + std::to_string(f.changed_failed) + " of " + n;
+           (f.kind == Kind::hang || f.kind == Kind::too_slow ? "stopped after " + seconds(f.changed_seconds) + ", " : "failed ") + std::to_string(f.changed_failed) + " of " + n +
+           (f.reason.empty() ? "" : " (" + f.reason + ")");
 }
 
 std::string indent(const std::string& text, const std::string& by) {
@@ -134,7 +142,7 @@ std::string finding_json(const Finding& f) {
     char t[96];
     std::snprintf(t, sizeof t, "\"normal_seconds\": %.3f, \"changed_seconds\": %.3f", f.normal_seconds, f.changed_seconds);
     return "{\"test\": " + json_quote(f.test) + ", \"kind\": " + json_quote(kind_name(f.kind)) + ", \"repeats\": " + std::to_string(f.repeats) + ", \"normal_passed\": " + std::to_string(f.normal_passed) +
-           ", \"changed_failed\": " + std::to_string(f.changed_failed) + ", " + t + ", \"output\": " + json_quote(f.output) + ", \"command\": " + strings(f.command) + "}";
+           ", \"changed_failed\": " + std::to_string(f.changed_failed) + ", " + t + ", \"reason\": " + json_quote(f.reason) + ", \"output\": " + json_quote(f.output) + ", \"command\": " + strings(f.command) + "}";
 }
 
 }  // namespace
@@ -144,6 +152,7 @@ std::string text_report(const Report& r) {
     std::string out = normal_line(r) + "\n";
     for (const auto& t : r.baseline.unsteady) out += "  unsteady, left out: " + t + "\n";
     if (r.normal_incomplete) out += "  it had build errors: " + r.normal_error + "\n";
+    if (r.not_built_tests > 0) out += "  " + not_built_hint(r.not_built_tests) + "\n";
     out += "\n";
     size_t w = 0;
     for (const auto& s : r.settings) w = std::max(w, s.setting.name.size());
@@ -152,7 +161,7 @@ std::string text_report(const Report& r) {
     for (const auto& s : r.settings) {
         for (const auto& f : s.findings) {
             out += "\n" + f.test + " " + kind_name(f.kind) + " with " + s.setting.name + "\n" + indent(finding_detail(f, s.setting.name), "  ");
-            if (!f.output.empty()) out += "  end of its output:\n" + indent(f.output, "    ");
+            if (!f.output.empty()) out += std::string(f.kind == Kind::no_build ? "  the first error:\n" : "  end of its output:\n") + indent(f.output, "    ");
             out += "  run it again: " + shell_join(f.command) + "\n";
         }
         if (!s.findings.empty()) {

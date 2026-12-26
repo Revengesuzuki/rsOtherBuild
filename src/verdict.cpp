@@ -20,7 +20,7 @@ ByName index(const std::vector<TestResult>& v) {
 
 }  // namespace
 
-bool is_finding(Kind k) { return k == Kind::failure || k == Kind::hang; }
+bool is_finding(Kind k) { return k == Kind::failure || k == Kind::hang || k == Kind::no_build; }
 
 Kind judge(const std::vector<TestResult>& normal, const std::vector<TestResult>& changed) {
     if (normal.empty() || changed.empty()) return Kind::unsteady;
