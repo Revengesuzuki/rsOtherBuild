@@ -187,10 +187,11 @@ static void errors() {
     EXPECT_EQ(first_error("collect2: error: ld returned 1 exit status\n/p/a.cpp:3:1: error: nope\n"), "/p/a.cpp:3:1: error: nope");
     EXPECT_EQ(first_error("all fine"), "");
 
-    // no room to write, or a compiler that was killed, is not a mistake in the code
-    EXPECT_EQ(out_of_room("/p/a.cpp:3:1: warning: hm\n/usr/bin/ld: final link failed: No space left on device\n"), "/usr/bin/ld: final link failed: No space left on device");
-    EXPECT_EQ(out_of_room("g++: fatal error: Killed signal terminated program cc1plus\n"), "g++: fatal error: Killed signal terminated program cc1plus");
-    EXPECT_EQ(out_of_room("/p/a.cpp:3:1: error: nope\n   12 |   throw \"No space left on device\";\n"), "");
+    // no room to write, or a compiler that was killed or crashed, is not a mistake in the code
+    EXPECT_EQ(not_about_the_code("/p/a.cpp:3:1: internal compiler error: Segmentation fault\n"), "/p/a.cpp:3:1: internal compiler error: Segmentation fault");
+    EXPECT_EQ(not_about_the_code("/p/a.cpp:3:1: warning: hm\n/usr/bin/ld: final link failed: No space left on device\n"), "/usr/bin/ld: final link failed: No space left on device");
+    EXPECT_EQ(not_about_the_code("g++: fatal error: Killed signal terminated program cc1plus\n"), "g++: fatal error: Killed signal terminated program cc1plus");
+    EXPECT_EQ(not_about_the_code("/p/a.cpp:3:1: error: nope\n   12 |   throw \"No space left on device\";\n"), "");
 }
 
 int main() {

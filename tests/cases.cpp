@@ -270,6 +270,47 @@ static const std::map<std::string, std::function<void()>> cases = {
         EXPECT(!g.json["complete"].boolean);
         EXPECT(g.text.find("No space left on device") != std::string::npos);
     }},
+    {"lto", [] {
+        // LLD can't read what GCC writes with -flto, so there is no program to test
+        for (const char* mode : {"--strict", "--fast"}) {
+            Got g = check("lto", {"--only", "reverse-init", "--only", "stack-pattern", mode});
+            EXPECT_EQ(g.found("reverse-init"), "");
+            EXPECT_EQ(g.status("reverse-init"), "not available");
+            EXPECT(g.setting("reverse-init")["note"].string.find("-flto") != std::string::npos);
+            EXPECT_EQ(g.status("stack-pattern"), "no difference");
+        }
+        EXPECT_EQ(check("lto_fat", {"--only", "reverse-init"}).status("reverse-init"), "no difference");
+        EXPECT_EQ(check("lto", {"--only", "reverse-init", "--cxx", "clang++"}, {"-DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=lld"}).status("reverse-init"), "no difference");
+    }},
+    {"killed", [] {
+        // nobody kills a test but the system, when the memory is gone
+        Got g = check("killed", {"--only", "dirty-heap"});
+        EXPECT_EQ(g.code, 0);
+        EXPECT_EQ(g.found("dirty-heap"), "");
+        EXPECT_EQ(g.found("dirty-heap", "not_counted"), "killed_when_dirty:killed");
+        EXPECT(!g.json["complete"].boolean);
+    }},
+    {"parts_missing", [] {
+        // the test fails because a program is not there, which says nothing about the code
+        for (const char* which : {"needs_helper", "needs_helper_and_more"}) {
+            Got g = check(which, {"--only", "other-compiler", "--jobs", "1"});
+            EXPECT_EQ(g.code, 0);
+            EXPECT_EQ(g.found("other-compiler"), "");
+            EXPECT_EQ(g.found("other-compiler", "not_counted"), "starts_helper:missing parts");
+            EXPECT(g.setting("other-compiler")["error"].string.find("written for GCC") != std::string::npos);
+            EXPECT(!g.json["complete"].boolean);
+        }
+    }},
+    {"build_timeout", [] {
+        Got g = check("slow_build", {"--only", other_char, "--build-timeout", "8"});
+        EXPECT_EQ(g.code, 0);
+        EXPECT_EQ(g.found(other_char), "");
+        EXPECT_EQ(g.found(other_char, "not_counted"), "reads_data:missing parts");
+        EXPECT_EQ(g.setting(other_char)["error"].string, "stopped after 8 s, the limit of --build-timeout");
+        // the same words when it is the normal build that runs out of time
+        g = check("slow_normal_build", {"--only", other_char, "--build-timeout", "8"});
+        EXPECT(g.text.find("build errors: stopped after 8 s, the limit of --build-timeout") != std::string::npos);
+    }},
     {"odd_test_names", [] {
         Got g = check("names", only_char);
         EXPECT_EQ(g.found(other_char), "a.b [x](1)+:fails a.b [x](1)+ $5 c|d:fails");
