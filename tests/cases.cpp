@@ -241,6 +241,35 @@ static const std::map<std::string, std::function<void()>> cases = {
         EXPECT_EQ(g.code, 2);
         EXPECT(g.text.find("does not configure") != std::string::npos);
     }},
+    {"drop_objects", [] {
+        auto objects = [] {
+            size_t n = 0;
+            for (const auto& e : fs::recursive_directory_iterator(g_dir / "work")) n += e.path().extension() == ".o";
+            return n;
+        };
+        for (bool drop : {false, true}) {
+            std::vector<std::string> options = {"--only", other_char, "--only", "reverse-init", "--keep"};
+            if (drop) options.push_back("--drop-objects");
+            Got g = check("planted", options);
+            EXPECT_EQ(g.found(other_char), "sign:fails");
+            EXPECT_EQ(g.found("reverse-init"), "globals:fails");
+            // one file of the project itself has such a name, and a test reads it
+            EXPECT_EQ(g.json["normal"]["failing"].array.size(), 0u);
+            EXPECT_EQ(objects(), drop ? 3u : 30u);
+        }
+    }},
+    {"disk_full", [] {
+        // a compiler that has no room to write says nothing about the code
+        fs::path compiler = g_dir / "g++-no-room";
+        std::ofstream(compiler) << "#!/bin/sh\ncase \"$*\" in *-f" << other_char << "*sign.cpp*)\n"
+                                << "  echo \"x.s: error: not written\" >&2; echo \"/tmp/x.s: Fatal error: can't fill 256 bytes in section .data of sign.o: 'No space left on device'\" >&2; exit 1;;\nesac\nexec g++ \"$@\"\n";
+        fs::permissions(compiler, fs::perms::owner_all);
+        Got g = check("pinned_half", {"--only", other_char, "--cxx", compiler.string(), "--cc", "gcc"});
+        EXPECT_EQ(g.code, 0);
+        EXPECT_EQ(g.found(other_char), "");
+        EXPECT(!g.json["complete"].boolean);
+        EXPECT(g.text.find("No space left on device") != std::string::npos);
+    }},
     {"odd_test_names", [] {
         Got g = check("names", only_char);
         EXPECT_EQ(g.found(other_char), "a.b [x](1)+:fails a.b [x](1)+ $5 c|d:fails");
@@ -292,8 +321,15 @@ static const std::map<std::string, std::function<void()>> cases = {
         Got g = check("tests_in_a_subfolder", only_char);
         EXPECT_EQ(g.code, 1);
         EXPECT_EQ(g.found(other_char), "sign:fails");
+        EXPECT_EQ(g.json["normal"]["passing"].array.size(), 2u);
         // the command in the report has to find the test too
         EXPECT(g.text.find("/subfolder -j 1") != std::string::npos);
+    }},
+    {"tests_in_two_subfolders", [] {
+        // checking only one of them would look like a full result
+        Got g = check("tests_in_two_subfolders", only_char);
+        EXPECT_EQ(g.code, 2);
+        EXPECT(g.text.find("Tests are registered in 2 separate folders") != std::string::npos);
     }},
     {"wrong_way_round", [] {
         // fails in the normal build and passes with a setting: said, but not a finding
@@ -304,6 +340,19 @@ static const std::map<std::string, std::function<void()>> cases = {
             EXPECT(g.text.find("needs_ndebug fails in the normal build and passes with no-asserts") != std::string::npos);
             EXPECT(g.text.find("broken fails in") == std::string::npos);
         }
+        // the shared build of --fast can't say which setting it was, so each gets its own
+        Got g = check("needs_other_char", {"--fast", "--only", other_char, "--only", "stack-pattern"});
+        EXPECT_EQ(g.code, 0);
+        EXPECT_EQ(g.setting(other_char)["passes_only_here"].array.size(), 2u);
+        EXPECT(g.text.find("2 tests that fail normally pass here") != std::string::npos);
+        EXPECT_EQ(g.setting("stack-pattern")["passes_only_here"].array.size(), 0u);
+        // past the limit they are still mentioned
+        fs::path md = g_dir / "summary.md";
+        g = check("needs_other_char", {"--only", other_char, "--max-repeat", "1", "--markdown", md.string()});
+        EXPECT_EQ(g.setting(other_char)["passes_only_here"].array.size(), 1u);
+        EXPECT_EQ(g.setting(other_char)["passes_not_repeated"].array.size(), 1u);
+        EXPECT(g.text.find("1 more passed only here and were not repeated") != std::string::npos);
+        EXPECT(rsob::read_file(md).find("fail in the normal build and pass with `" + other_char + "`: needs") != std::string::npos);
     }},
     {"command_line", [] {
         EXPECT_EQ(check("clean", {"--only", "no-such-setting"}).code, 2);
