@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cctype>
+#include <fstream>
+#include <string_view>
 #include <stdexcept>
 
 #include "process.h"
@@ -87,13 +89,62 @@ std::string Tree::why(const std::string& step, const std::string& known) const {
 std::set<fs::path> Tree::made() const {
     std::set<fs::path> out;
     std::error_code ec;
-    for (fs::recursive_directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec), end; it != end; it.increment(ec)) {
+    for (fs::recursive_directory_iterator it(root, fs::directory_options::skip_permission_denied, ec), end; it != end; it.increment(ec)) {
         if (ec) break;
         std::string file = it->path().filename().string();
         if (it->is_directory(ec) && (file == "CMakeFiles" || file == "Testing")) it.disable_recursion_pending();
-        else if (!it->is_directory(ec) && file.rfind(".ninja_", 0) != 0) out.insert(it->path().lexically_relative(dir));
+        else if (!it->is_directory(ec) && file.rfind(".ninja_", 0) != 0) out.insert(it->path().lexically_relative(root));
     }
     return out;
+}
+
+// CMake keeps its object files in CMakeFiles/<target>.dir. Any other may be something a test reads.
+static bool is_object(const fs::path& file) {
+    std::string type = file.extension().string();
+    if (type != ".o" && type != ".gch" && type != ".pch") return false;
+    for (auto part = file.begin(); part != file.end(); ++part)
+        if (*part == "CMakeFiles") return ++part != file.end() && part->extension() == ".dir";
+    return false;
+}
+
+static bool not_source(const fs::path& folder, const fs::path& except) {
+    std::error_code ec;
+    return fs::equivalent(folder, except, ec) || fs::exists(folder / "CMakeCache.txt", ec);
+}
+
+std::vector<fs::path> written_since(const fs::path& folder, fs::file_time_type start, const fs::path& except) {
+    std::vector<fs::path> out;
+    std::error_code ec;
+    for (fs::recursive_directory_iterator it(folder, fs::directory_options::skip_permission_denied, ec), end; it != end; it.increment(ec)) {
+        if (ec) break;
+        if (it->is_symlink(ec)) continue;
+        if (it->is_directory(ec)) {
+            if (it->path().filename() == ".git" || not_source(it->path(), except)) it.disable_recursion_pending();
+            continue;
+        }
+        if (!it->is_regular_file(ec) || it->last_write_time(ec) < start) continue;
+        char head[8] = {};
+        std::ifstream(it->path(), std::ios::binary).read(head, sizeof head);
+        std::string_view magic(head, sizeof head);
+        if (magic.substr(0, 4) == "\x7f" "ELF" || magic == "!<arch>\n") out.push_back(it->path().lexically_relative(folder));
+    }
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+void copy_source(const fs::path& from, const fs::path& to, const fs::path& except, const std::vector<fs::path>& without) {
+    fs::create_directories(to);
+    for (fs::recursive_directory_iterator it(from), end; it != end; ++it) {
+        fs::path below = it->path().lexically_relative(from);
+        if (it->is_symlink()) { fs::copy_symlink(it->path(), to / below); continue; }
+        if (it->is_directory()) {
+            if (not_source(it->path(), except)) it.disable_recursion_pending();
+            else fs::create_directory(to / below);
+        } else if (it->is_regular_file() && std::find(without.begin(), without.end(), below) == without.end()) {
+            fs::copy_file(it->path(), to / below);
+            fs::last_write_time(to / below, it->last_write_time());
+        }
+    }
 }
 
 void Tree::drop_objects() const {
@@ -101,17 +152,24 @@ void Tree::drop_objects() const {
     std::vector<fs::path> found;
     for (fs::recursive_directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec), end; it != end; it.increment(ec)) {
         if (ec) break;
-        std::string type = it->path().extension().string();
-        if ((type != ".o" && type != ".gch" && type != ".pch") || !it->is_regular_file(ec) || it->is_symlink(ec)) continue;
-        // CMake's own are in CMakeFiles/<target>.dir, any other may be something a test reads
-        fs::path below = it->path().lexically_relative(dir);
-        for (auto part = below.begin(); part != below.end(); ++part) {
-            if (*part != "CMakeFiles") continue;
-            if (++part != below.end() && part->extension() == ".dir") found.push_back(it->path());
-            break;
-        }
+        if (it->is_regular_file(ec) && !it->is_symlink(ec) && is_object(it->path().lexically_relative(dir))) found.push_back(it->path());
     }
     for (const auto& f : found) fs::remove(f, ec);
+}
+
+bool Tree::has_objects() const {
+    for (const auto& e : fs::recursive_directory_iterator(root))
+        if (is_object(e.path().lexically_relative(root))) return true;
+    return false;
+}
+
+std::set<fs::path> Tree::files() const {
+    std::set<fs::path> out;
+    for (const auto& e : fs::recursive_directory_iterator(root)) {
+        fs::path below = e.path().lexically_relative(root);
+        if ((e.is_symlink() || !e.is_directory()) && !is_object(below)) out.insert(std::move(below));
+    }
+    return out;
 }
 
 std::vector<std::string> Tree::test_command(double timeout, int test_jobs, const std::string& test) const {
@@ -166,6 +224,18 @@ std::string Tree::cache(const fs::path& build_dir, const std::string& variable) 
         if (eq != std::string::npos) return line.substr(eq + 1);
     }
     return {};
+}
+
+std::vector<std::string> Tree::test_options_off() const {
+    std::vector<std::string> out;
+    for (const auto& line : split_lines(read_file(dir / "CMakeCache.txt"))) {
+        size_t type = line.find(":BOOL=");
+        if (type == std::string::npos || line[0] == '/' || line[0] == '#') continue;
+        std::string option = line.substr(0, type), value = line.substr(type + 6);
+        if (option.find("TEST") == option.npos || option.find("GTEST") != option.npos) continue;
+        if (value == "OFF" || value == "0" || value == "NO" || value == "FALSE") out.push_back(option);
+    }
+    return out;
 }
 
 std::string first_error(const std::string& log) {

@@ -22,6 +22,7 @@ namespace rsob {
 namespace {
 
 constexpr const char* marker = ".rsotherbuild";
+constexpr const char* set_aside = "normal-set-aside";
 
 // Fresh memory from the kernel is zero, so any other value comes from the C library.
 constexpr const char* heap_probe = R"(#include <stdlib.h>
@@ -112,6 +113,11 @@ std::string file_in_error(const std::string& error, const fs::path& source) {
     return relative.empty() || *relative.begin() == ".." ? file.string() : relative.string();
 }
 
+std::string with_other_folder(std::string text, const std::string& from, const std::string& to) {
+    for (size_t i = 0; (i = text.find(from, i)) != text.npos; i += to.size()) text.replace(i, from.size(), to);
+    return text;
+}
+
 class Checker {
 public:
     Checker(const Options& o, const Progress& say) : o_(o), say_(say) {}
@@ -150,6 +156,7 @@ private:
         work_ = fs::absolute(o_.work);
         if (fs::exists(work_) && !fs::is_empty(work_) && !fs::exists(work_ / marker))
             throw std::runtime_error(work_.string() + " already has files that are not from rsotherbuild. Pick another folder with --work.");
+        fs::remove_all(work_ / set_aside);  // left behind if the last run was stopped at a bad moment
         fs::create_directories(work_ / "logs");
         std::ofstream(work_ / marker) << "Folder used by rsotherbuild. It can be deleted.\n";
         std::ofstream(work_ / ".gitignore") << "*\n";
@@ -167,8 +174,10 @@ private:
         if (cc_.empty()) throw std::runtime_error("No C compiler found to go with " + cxx_ + ". Name one with --cc.");
         clang_ = is_clang(cxx_);
 
-        base_.source = fs::absolute(o_.source).lexically_normal();
-        base_.dir = work_ / "normal";
+        source_ = fs::absolute(o_.source).lexically_normal();
+        if (!source_.has_filename()) source_ = source_.parent_path();
+        base_.source = source_;
+        place(base_, "normal");
         base_.normal_dir = base_.dir;
         base_.logs = work_ / "logs";
         base_.name = "normal";
@@ -179,7 +188,7 @@ private:
         std::string ld = take(args, "CMAKE_EXE_LINKER_FLAGS");
         if (ld.empty()) ld = env_or("LDFLAGS");
         if (!ld.empty()) base_.ldflags = {ld};
-        base_.cmake_args = args;
+        base_.cmake_args = args_ = args;
         base_.targets = o_.targets;
         base_.generator = find_program("ninja").empty() ? "Unix Makefiles" : "Ninja";
         base_.jobs = o_.jobs > 0 ? o_.jobs : static_cast<int>(std::max(1u, std::thread::hardware_concurrency()));
@@ -195,18 +204,51 @@ private:
 
     void drop(const Tree& t) const {
         std::error_code ec;
-        if (fs::exists(work_ / marker) && t.dir.parent_path() == work_) fs::remove_all(t.dir, ec);
+        if (fs::exists(work_ / marker) && t.root.parent_path() == work_) fs::remove_all(t.root, ec);
+    }
+
+    // Gives a build its folder, and its own copy of the source if the project needs that.
+    void place(Tree& t, const std::string& name) const {
+        t.name = name;
+        t.root = work_ / name;
+        t.dir = copies_ ? t.root / "build" : t.root;
+        if (!copies_) return;
+        t.source = t.root / "source";
+        t.cmake_args = args_;
+        for (auto& a : t.cmake_args) a = with_other_folder(a, source_.string() + "/", t.source.string() + "/");
+    }
+
+    bool configure(const Tree& t) const {
+        if (copies_ && !fs::exists(t.source)) copy_source(source_, t.source, work_, left_in_source_);
+        return t.configure();
+    }
+
+    // The compile commands, with the paths of the user's own files.
+    std::vector<CompileCommand> commands_of(const Tree& t) const {
+        auto db = read_compile_db(t.dir);
+        if (copies_)
+            for (auto& c : db)
+                if (c.file.rfind(t.source.string() + "/", 0) == 0) c.file.replace(0, t.source.string().size(), source_.string());
+        return db;
+    }
+
+    // The log of the normal build, as if it had been done in the folder of `t`.
+    std::string normal_log_for(const Tree& t) const {
+        std::string text = read_file(base_.log("build"));
+        return copies_ ? with_other_folder(text, base_.root.string() + "/", t.root.string() + "/") : text;
     }
 
     bool normal(Report& r) {
         say_("normal build");
         drop(base_);
         r.compiler = trim(split_lines(capture({cxx_, "--version"}) + "\n").front());
-        if (!base_.configure()) {
+        auto start = fs::last_write_time(work_ / marker);
+        if (!configure(base_)) {
             r.error = "The normal build does not configure. " + base_.why("configure") + "\nLog: " + base_.log("configure").string();
+            if (copies_) r.error += "\nIt was tried in a copy of the source folder, because the project puts " + r.in_source + " into that folder.";
             return false;
         }
-        normal_db_ = read_compile_db(base_.dir);
+        normal_db_ = commands_of(base_);
         auto folders = base_.test_folders();
         if (folders.size() == 1) base_.tests = folders[0];
         if (folders.size() > 1) {
@@ -215,6 +257,19 @@ private:
         }
         r.normal_incomplete = !base_.build();
         if (r.normal_incomplete) r.normal_error = base_.why("build");
+        if (!copies_) {
+            // The next build would overwrite these, and the normal build would have the wrong programs from then on.
+            left_in_source_ = written_since(source_, start, work_);
+            if (!left_in_source_.empty()) {
+                drop(base_);
+                copies_ = true;
+                r.in_source = left_in_source_.front().string();
+                place(base_, "normal");
+                base_.normal_dir = base_.dir;
+                for (const auto& e : fs::directory_iterator(work_ / "logs")) fs::remove(e.path());
+                return normal(r);
+            }
+        }
         made_ = base_.made();
         normal_incomplete_ = r.normal_incomplete;
         auto one = base_.run_tests({}, o_.test_timeout, o_.test_jobs);
@@ -224,6 +279,8 @@ private:
         limit_ = limit_for(r.baseline.slowest, o_.test_timeout);
         if (r.baseline.steady.empty()) {
             r.error = one && !one->empty() ? "No test passes twice in the normal build, so there is nothing to compare." : "CTest found no tests in the normal build.";
+            if (auto off = base_.test_options_off(); (!one || one->empty()) && !off.empty())
+                r.error += (off.size() == 1 ? " This option is off: " : " These options are off: ") + join(off, ", ") + ". Try -- -D" + off[0] + "=ON";
             if (r.normal_incomplete) r.error += " The build had errors: " + r.normal_error;
             if (r.not_built_tests > 0) r.error += "\n" + not_built_hint(r.not_built_tests);
             r.error += "\nLogs: " + base_.logs.string();
@@ -236,6 +293,52 @@ private:
     bool lacks_something(const Tree& t) const {
         auto here = t.made();
         return !std::includes(here.begin(), here.end(), made_.begin(), made_.end());
+    }
+
+    // A test that fails where parts of the build are missing may only miss a program or a file. So
+    // the normal build gets the same gaps: the whole suite runs in a copy of it that lacks the same
+    // files, and so does each of `tests` on its own. The ones that still pass every time are returned,
+    // because the gaps do not explain why they fail in `t`. The whole suite has to run, since a test
+    // may read what an earlier one has left behind.
+    std::set<std::string> pass_with_the_gaps_of(const Tree& t, const std::vector<std::string>& tests) const {
+        std::set<std::string> out;
+        fs::path whole = work_ / set_aside;
+        fs::rename(base_.root, whole);
+        try {
+            Tree original = base_, copy = base_;
+            original.root = whole;
+            copy.name = "normal-with-gaps";
+            auto all = original.files(), here = t.files();
+            for (const auto& e : fs::recursive_directory_iterator(whole))
+                if (e.is_directory() && !e.is_symlink()) fs::create_directories(copy.root / e.path().lexically_relative(whole));
+            for (const auto& f : all) {
+                if (here.count(f) == 0) continue;
+                auto type = fs::symlink_status(whole / f).type();
+                if (type == fs::file_type::symlink) fs::copy_symlink(whole / f, copy.root / f);
+                if (type != fs::file_type::regular) continue;
+                fs::copy_file(whole / f, copy.root / f);
+                fs::last_write_time(copy.root / f, fs::last_write_time(whole / f));
+            }
+            auto passed = [](const TestResult& r) { return r.outcome == Outcome::passed; };
+            auto suite = copy.run_tests({}, o_.test_timeout, o_.test_jobs).value_or(std::vector<TestResult>());
+            for (const auto& name : tests) {
+                // two folders can have a test of the same name
+                auto other = [&](const TestResult& r) { return r.name != name; };
+                if (std::all_of(suite.begin(), suite.end(), other) || !std::all_of(suite.begin(), suite.end(), [&](const TestResult& r) { return other(r) || passed(r); })) continue;
+                auto again = repeat(copy, {}, name, o_.test_timeout);
+                if (std::all_of(again.begin(), again.end(), passed)) out.insert(name);
+            }
+            // A test that starts a build closes the gaps in the copy, and then the copy says nothing. No
+            // object file was copied, so if there is one now, something was built.
+            bool closed = copy.has_objects();
+            for (const auto& f : made_) closed |= here.count(f) == 0 && fs::exists(fs::symlink_status(copy.root / f));
+            if (closed) out.clear();
+        } catch (const fs::filesystem_error&) {
+            out.clear();  // no room for the copy, for example: then nothing is concluded
+        }
+        fs::remove_all(base_.root);
+        fs::rename(whole, base_.root);
+        return out;
     }
 
     // Three runs of one test, alone.
@@ -326,7 +429,7 @@ private:
     static bool nothing_changed(SettingResult& x) {
         const Reach& r = x.reach;
         if (r.applied > 0) return false;
-        if (r.files == 0) return gave_up(x, Status::not_applied, "no compile command to check it against");
+        if (r.files == 0) return gave_up(x, Status::not_applied, x.setting.id == SettingId::reverse_init ? "the build links no program or library" : "no compile command to check it against");
         if (r.already == r.files) return gave_up(x, Status::same_as_normal, "the normal build already does this");
         if (!r.blocker.empty()) return gave_up(x, Status::not_applied, "the project uses " + r.blocker);
         return gave_up(x, Status::not_applied, "the project drops the flags it is given");
@@ -336,8 +439,7 @@ private:
     // each of them is done. Otherwise nothing is concluded and they are built one by one.
     void together(const Baseline& base) {
         Tree t = base_;
-        t.name = "together";
-        t.dir = work_ / t.name;
+        place(t, "together");
         std::vector<SettingResult> group;
         std::vector<std::string> names, flags;
         for (const Setting& s : all_settings()) {
@@ -375,7 +477,7 @@ private:
     bool try_together(std::vector<SettingResult>& group, Tree& t, const std::vector<std::string>& flags, const Baseline& base) const {
         // true if a flag was lost on the way, which the second route may cure
         auto measure = [&] {
-            auto db = read_compile_db(t.dir);
+            auto db = commands_of(t);
             bool lost = false;
             for (auto& x : group) {
                 if (x.setting.id == SettingId::reverse_init) continue;
@@ -384,22 +486,22 @@ private:
             }
             return lost;
         };
-        if (!t.configure()) return false;
+        if (!configure(t)) return false;
         if (measure()) {
             drop(t);
             t.config_flags = flags;
-            if (!t.configure()) return false;
+            if (!configure(t)) return false;
             measure();
         }
         if (!t.build() && !normal_incomplete_) return false;
         // before the tests run, because they may leave programs of their own behind
         for (auto& x : group)
-            if (x.setting.id == SettingId::reverse_init) x.reach = measure_lld(t.dir);
+            if (x.setting.id == SettingId::reverse_init) x.reach = measure_lld(t.root);
         auto results = t.run_tests({}, limit_, o_.test_jobs);
         std::vector<std::string> unchecked;
         if (!results || !differences(base, *results, unchecked).empty() || !unchecked.empty() || !newly_passing(base, *results).empty()) return false;
         for (auto& x : group)
-            if (x.setting.id != SettingId::reverse_init || x.reach.files > 0) nothing_changed(x);
+            nothing_changed(x);
         return true;
     }
 
@@ -408,24 +510,26 @@ private:
         x.setting = s;
         x.expected = static_cast<int>(base.steady.size());
         Tree t = base_;
-        t.name = s.name;
+        bool trouble = false;  // the build stopped for a reason that is not in the code
         if (unavailable(x, t)) return x;
 
+        // without a rebuild, only the logs get another name
+        t.name = s.name;
         if (s.rebuild) {
-            t.dir = work_ / s.name;
+            place(t, s.name);
             drop(t);
             add_before(t.cflags, s.flags);
             add_before(t.cxxflags, s.flags);
             add(t.ldflags, x.setting.ldflags);
-            bool ok = t.configure();
+            bool ok = configure(t);
             bool from_commands = s.id != SettingId::reverse_init;
-            auto measure = [&] { return measure_reach(s, normal_db_, read_compile_db(t.dir), t.cc, t.cxx, ask_compiler_to_fuse); };
+            auto measure = [&] { return measure_reach(s, normal_db_, commands_of(t), t.cc, t.cxx, ask_compiler_to_fuse); };
             if (ok && from_commands) {
                 x.reach = measure();
                 if (x.reach.applied == 0 && x.reach.missing > 0 && !s.flags.empty()) {
                     drop(t);
                     t.config_flags = s.flags;
-                    ok = t.configure();
+                    ok = configure(t);
                     if (ok) x.reach = measure();
                 }
             }
@@ -440,13 +544,13 @@ private:
             // errors that the normal build has as well are reported once, with that build
             if (!t.build() && (!normal_incomplete_ || lacks_something(t))) {
                 x.incomplete_build = true;
-                x.error = t.why("build", normal_incomplete_ ? read_file(base_.log("build")) : "");
-                bool trouble = t.late || !not_about_the_code(read_file(t.log("build"))).empty();
+                x.error = t.why("build", normal_incomplete_ ? normal_log_for(t) : "");
+                trouble = t.late || !not_about_the_code(read_file(t.log("build"))).empty();
                 // On the other kind of machine the same code stops the build. Another compiler has
                 // its own warnings and gaps, so for that one it is not a finding.
                 if (s.id == SettingId::char_sign && !trouble && !normal_incomplete_ && !x.error.empty()) {
                     Finding f;
-                    f.test = file_in_error(x.error, base_.source);
+                    f.test = file_in_error(x.error, t.source);
                     f.kind = Kind::no_build;
                     f.output = x.error;
                     f.command = t.build_command();
@@ -455,8 +559,8 @@ private:
                 if (x.error.empty()) x.error = "see " + t.log("build").string();
             }
             if (!from_commands) {
-                x.reach = measure_lld(t.dir);
-                if (x.reach.files > 0 && nothing_changed(x)) { finish(x, t); return x; }
+                x.reach = measure_lld(t.root);
+                if ((x.reach.files > 0 || !x.incomplete_build) && nothing_changed(x)) { finish(x, t); return x; }
             }
         } else {
             x.reach = measure_heap(normal_db_);
@@ -476,8 +580,9 @@ private:
             return x;
         }
 
+        std::vector<Finding> with_gaps;
         for (const auto& d : diff) {
-            if (static_cast<int>(x.findings.size() + x.doubtful.size()) >= o_.max_repeat_tests) {
+            if (static_cast<int>(x.findings.size() + x.doubtful.size() + with_gaps.size()) >= o_.max_repeat_tests) {
                 x.not_repeated.push_back(d.name);
                 continue;
             }
@@ -486,8 +591,6 @@ private:
             Finding f;
             f.test = d.name;
             f.kind = judge(a, b);
-            // the test may only miss a program or a file that was not built
-            if (is_finding(f.kind) && x.incomplete_build) f.kind = Kind::missing_parts;
             f.repeats = o_.repeat;
             for (const auto& r : a) { f.normal_passed += r.outcome == Outcome::passed; f.normal_seconds = std::max(f.normal_seconds, r.seconds); }
             for (const auto& r : b) {
@@ -500,7 +603,18 @@ private:
             for (const auto& [k, v] : x.setting.env) f.command.push_back(k + "=" + v);
             add(f.command, t.test_command(limit_, 1, d.name));
             f.command.push_back("--output-on-failure");
-            (is_finding(f.kind) ? x.findings : x.doubtful).push_back(std::move(f));
+            (!is_finding(f.kind) ? x.doubtful : x.incomplete_build ? with_gaps : x.findings).push_back(std::move(f));
+        }
+        if (!with_gaps.empty()) {
+            std::vector<std::string> names;
+            for (const auto& f : with_gaps) names.push_back(f.test);
+            // a build that was cut off can also hold files that are only half written
+            auto fine = trouble ? std::set<std::string>() : pass_with_the_gaps_of(t, names);
+            for (auto& f : with_gaps) {
+                f.passes_with_gaps = fine.count(f.test) > 0;
+                if (!f.passes_with_gaps) f.kind = Kind::missing_parts;
+                (f.passes_with_gaps ? x.findings : x.doubtful).push_back(std::move(f));
+            }
         }
         // The mistake can sit in the normal build: a test that always fails there and always passes here.
         for (const auto& name : newly_passing(base, results.value_or(std::vector<TestResult>()))) {
@@ -521,15 +635,14 @@ private:
     // Were the wider CPU instructions enough to break the tests, or did it take fusing?
     void blame_fusing(SettingResult& x, const Tree& fused) {
         Tree t = fused;
-        t.name = "fused-math-control";
-        t.dir = work_ / t.name;
+        place(t, "fused-math-control");
         drop(t);
         t.cflags = base_.cflags;
         t.cxxflags = base_.cxxflags;
         add_before(t.cflags, fused_math_control_flags());
         add_before(t.cxxflags, fused_math_control_flags());
         if (!t.config_flags.empty()) t.config_flags = fused_math_control_flags();
-        if (!t.configure() || !t.build()) {
+        if (!configure(t) || !t.build()) {
             x.note = "the control build without fusing failed, so the CPU instructions of x86-64-v3 are not ruled out";
         } else {
             size_t still = 0;
@@ -553,6 +666,10 @@ private:
     bool clang_ = false;
     bool normal_incomplete_ = false;
     std::set<fs::path> made_;  // what the normal build made, before its tests ran
+    fs::path source_;
+    std::vector<std::string> args_;  // for CMake, as the user gave them
+    bool copies_ = false;  // each build gets its own copy of the source
+    std::vector<fs::path> left_in_source_;  // programs that the project puts there
     Tree base_;
     std::vector<CompileCommand> normal_db_;
     std::map<std::string, std::vector<TestResult>> repeats_;

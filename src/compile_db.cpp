@@ -77,6 +77,13 @@ State contraction_state(const Setting& s, const CompileCommand& c, const FusePro
         without.erase(without.begin() + static_cast<long>(i));
         if (works(without)) return {false, flags[i]};
     }
+    // nothing is fused without optimisation
+    auto optimised = flags;
+    optimised.push_back("-O2");
+    if (works(optimised)) {
+        std::string level = last_flag(flags, [](const std::string& f) { return starts(f, "-O"); });
+        return {false, level.empty() ? "no optimisation" : level};
+    }
     bool given = std::all_of(s.flags.begin(), s.flags.end(), [&](const std::string& f) { return std::find(flags.begin(), flags.end(), f) != flags.end(); });
     return {false, given ? last : ""};
 }

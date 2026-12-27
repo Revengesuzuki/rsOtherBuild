@@ -37,6 +37,7 @@ const char* kind_name(Kind k) {
         case Kind::unsteady: return "unsteady";
         case Kind::no_build: return "does not build";
         case Kind::killed: return "killed";
+        case Kind::not_started: return "not started";
         case Kind::missing_parts: return "missing parts";
     }
     return "";
@@ -51,20 +52,21 @@ std::string result_line(const SettingResult& s) {
         case Status::not_built: return std::string(status_name(s)) + (s.error.empty() ? "" : ": " + s.error);
         default: return std::string(status_name(s)) + ": " + s.note;
     }
-    size_t fails = 0, hangs = 0, slow = 0, unsteady = 0, killed = 0, missing = 0;
+    size_t fails = 0, hangs = 0, slow = 0, unsteady = 0, killed = 0, missing = 0, not_started = 0;
     bool no_build = false;
     for (const auto& f : s.findings) {
         if (f.kind == Kind::no_build) no_build = true;
         else (f.kind == Kind::hang ? hangs : fails)++;
     }
     if (no_build) p.push_back("does not build only here: " + s.error);
-    for (const auto& f : s.doubtful) (f.kind == Kind::too_slow ? slow : f.kind == Kind::killed ? killed : f.kind == Kind::missing_parts ? missing : unsteady)++;
+    for (const auto& f : s.doubtful) (f.kind == Kind::too_slow ? slow : f.kind == Kind::killed ? killed : f.kind == Kind::missing_parts ? missing : f.kind == Kind::not_started ? not_started : unsteady)++;
     if (fails) p.push_back(count(fails, "test fails", "tests fail") + " only here");
     if (hangs) p.push_back(count(hangs, "test hangs", "tests hang") + " only here");
     if (s.findings.empty()) p.push_back("no difference in " + count(static_cast<size_t>(s.ran) - s.doubtful.size() - s.not_repeated.size(), "test", "tests"));
     if (slow) p.push_back(count(slow, "slow test", "slow tests") + " ran out of time");
     if (unsteady) p.push_back(count(unsteady, "unsteady test", "unsteady tests"));
     if (killed) p.push_back(count(killed, "test was", "tests were") + " killed by the system, which happens when memory runs out");
+    if (not_started) p.push_back(count(not_started, "test", "tests") + " could not start, because a shared library was not found");
     if (missing) p.push_back(count(missing, "test fails", "tests fail") + " where parts of the build are missing");
     if (!s.not_repeated.empty()) p.push_back(std::to_string(s.not_repeated.size()) + " more failed and were not repeated");
     if (!s.passes_only_here.empty()) p.push_back(count(s.passes_only_here.size(), "test that fails normally passes", "tests that fail normally pass") + " here");
@@ -90,6 +92,10 @@ std::string normal_line(const Report& r) {
     return s + ".";
 }
 
+std::string in_source_line(const Report& r) {
+    return "The project puts " + r.in_source + " into its source folder, so each build has its own copy of that folder.";
+}
+
 std::string change(const SettingResult& s) {
     std::vector<std::string> p;
     if (!s.setting.flags.empty()) p.push_back("compiler flags " + join(s.setting.flags, " "));
@@ -102,7 +108,7 @@ std::string change(const SettingResult& s) {
 std::string finding_detail(const Finding& f, const std::string& setting) {
     if (f.kind == Kind::no_build) return "normal build: compiles\n" + setting + ": a compiler error";
     std::string n = std::to_string(f.repeats);
-    return "normal build: passed " + std::to_string(f.normal_passed) + " of " + n + ", up to " + seconds(f.normal_seconds) + "\n" + setting + ": " +
+    return "normal build: passed " + std::to_string(f.normal_passed) + " of " + n + ", up to " + seconds(f.normal_seconds) + (f.passes_with_gaps ? ". It also passes without the files that are missing in the other build" : "") + "\n" + setting + ": " +
            (f.kind == Kind::hang || f.kind == Kind::too_slow ? "stopped after " + seconds(f.changed_seconds) + ", " : "failed ") + std::to_string(f.changed_failed) + " of " + n +
            (f.reason.empty() ? "" : " (" + f.reason + ")");
 }
@@ -148,7 +154,7 @@ std::string finding_json(const Finding& f) {
     char t[96];
     std::snprintf(t, sizeof t, "\"normal_seconds\": %.3f, \"changed_seconds\": %.3f", f.normal_seconds, f.changed_seconds);
     return "{\"test\": " + json_quote(f.test) + ", \"kind\": " + json_quote(kind_name(f.kind)) + ", \"repeats\": " + std::to_string(f.repeats) + ", \"normal_passed\": " + std::to_string(f.normal_passed) +
-           ", \"changed_failed\": " + std::to_string(f.changed_failed) + ", " + t + ", \"reason\": " + json_quote(f.reason) + ", \"output\": " + json_quote(f.output) + ", \"command\": " + strings(f.command) + "}";
+           ", \"changed_failed\": " + std::to_string(f.changed_failed) + ", " + t + ", \"passes_with_the_same_gaps\": " + (f.passes_with_gaps ? "true" : "false") + ", \"reason\": " + json_quote(f.reason) + ", \"output\": " + json_quote(f.output) + ", \"command\": " + strings(f.command) + "}";
 }
 
 }  // namespace
@@ -158,6 +164,7 @@ std::string text_report(const Report& r) {
     std::string out = normal_line(r) + "\n";
     for (const auto& t : r.baseline.unsteady) out += "  unsteady, left out: " + t + "\n";
     if (r.normal_incomplete) out += "  it had build errors: " + r.normal_error + "\n";
+    if (!r.in_source.empty()) out += "  " + in_source_line(r) + "\n";
     if (r.not_built_tests > 0) out += "  " + not_built_hint(r.not_built_tests) + "\n";
     out += "\n";
     size_t w = 0;
@@ -184,7 +191,7 @@ std::string text_report(const Report& r) {
 std::string markdown_report(const Report& r) {
     std::string out = "## rsOtherBuild\n\n";
     if (!r.error.empty()) return out + plain(r.error) + "\n";
-    out += plain(summary(r)) + " " + plain(normal_line(r)) + "\n\n| Setting | Result |\n|---|---|\n";
+    out += plain(summary(r)) + " " + plain(normal_line(r)) + (r.in_source.empty() ? "" : " " + plain(in_source_line(r))) + "\n\n| Setting | Result |\n|---|---|\n";
     for (const auto& s : r.settings) out += "| `" + s.setting.name + "` | " + plain(result_line(s)) + " |\n";
     if (std::string t = shared_build(r); !t.empty()) out += "\n" + plain(t) + "\n";
     for (const auto& s : r.settings)
@@ -205,7 +212,7 @@ std::string json_report(const Report& r) {
     if (!r.error.empty()) return out + ",\n  \"error\": " + json_quote(r.error) + "\n}\n";
     std::vector<std::string> steady;
     for (const auto& t : r.baseline.steady) steady.push_back(t.name);
-    out += ",\n  \"complete\": " + std::string(r.complete() ? "true" : "false") + ",\n  \"findings\": " + std::to_string(r.findings());
+    out += ",\n  \"complete\": " + std::string(r.complete() ? "true" : "false") + ",\n  \"findings\": " + std::to_string(r.findings()) + ",\n  \"source_copied\": " + (r.in_source.empty() ? "false" : "true");
     out += ",\n  \"normal\": {\"compiler\": " + json_quote(r.compiler) + ", \"passing\": " + strings(steady) + ", \"failing\": " + strings(r.baseline.failing) + ", \"unsteady\": " + strings(r.baseline.unsteady) +
            ", \"not_run\": " + strings(r.baseline.not_run) + ", \"build_error\": " + json_quote(r.normal_error) + ", \"seconds\": " + std::to_string(r.normal_seconds) + "},\n  \"settings\": [";
     for (size_t i = 0; i < r.settings.size(); ++i) {

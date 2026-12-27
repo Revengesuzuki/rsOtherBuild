@@ -13,6 +13,7 @@ namespace rsob {
 struct Tree {
     std::filesystem::path source;
     std::filesystem::path dir;
+    std::filesystem::path root;  // `dir`, or the folder above it that also holds a copy of the source
     std::filesystem::path normal_dir;  // the normal build, whose cache has the default flags
     std::filesystem::path logs;  // <logs>/<name>.configure.log and so on
     std::filesystem::path tests;  // folder inside `dir` that ctest starts from, empty for the top
@@ -39,10 +40,14 @@ struct Tree {
     std::string why(const std::string& step, const std::string& known = {}) const;
     // Everything a build has made so far, apart from CMake's and Ninja's own files.
     std::set<std::filesystem::path> made() const;
+    // Every file in the folder, except the object files that drop_objects() would take.
+    std::set<std::filesystem::path> files() const;
     mutable bool late = false;  // the last of the two was stopped by build_timeout
     // Deletes the object files CMake keeps for linking. Tests run without them, and a later
     // build makes them again.
     void drop_objects() const;
+
+    bool has_objects() const;
 
     // Runs the whole suite, or only `test`. Empty when ctest left no readable result.
     std::optional<std::vector<TestResult>> run_tests(const Env& env, double timeout, int test_jobs, const std::string& test = {}) const;
@@ -52,8 +57,16 @@ struct Tree {
     // Folders of the build that ctest can start from: the top one, or those of a project that
     // calls enable_testing() further down only.
     std::vector<std::filesystem::path> test_folders() const;
+    // Switches of the project with TEST in their name that are off.
+    std::vector<std::string> test_options_off() const;
     static std::string cache(const std::filesystem::path& build_dir, const std::string& variable);
 };
+
+// Programs and libraries in `folder` that are not older than `start`. Leaves out the folder `except`
+// and every other build folder.
+std::vector<std::filesystem::path> written_since(const std::filesystem::path& folder, std::filesystem::file_time_type start, const std::filesystem::path& except);
+// Copies a project, but not the folder `except`, no build folder, and none of the files in `without`.
+void copy_source(const std::filesystem::path& from, const std::filesystem::path& to, const std::filesystem::path& except, const std::vector<std::filesystem::path>& without);
 
 // The first compiler or CMake error in a log, on one line.
 std::string first_error(const std::string& log);
