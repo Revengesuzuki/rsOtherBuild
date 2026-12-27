@@ -336,6 +336,17 @@ Each change started with a test that failed.
 
 Version 0.6.0 ran again on 10 of the 12 projects. The 20 false findings are gone, the one without an explanation is still there, and the other eight have none as before. This is not a blind result.
 
+## False findings again, with version 0.6.0
+
+Version 0.6.0 was changed after looking at the 12 projects above, so its result on them is not blind. This trial goes on in the same order where the list of 30 ended. Rule and prediction were written on 27 December 2026, before any of these projects was built.
+
+The next 45 projects that fit the rule are fixed. The SHA-256 of their list is `b279206ac355590b9a49734f82a40d349754489413e3476b1e2a815af3d96117`. They are worked through until 12 have been checked. Everything else stays as it was: the options, the limit of 8 minutes, what counts as false, and all seven settings without `--fast`. The script that switches options on now reads `option` in capital letters too.
+
+Tests that are listed as "missing parts" or "killed" are traced as well. For each of them it is noted whether a right finding was hidden.
+
+### Prediction
+
+Between 0 and 3 findings, and none of them false. If one is false, its cause will be a new one. One or two projects will have a setting whose build is incomplete, most likely under `other-compiler`, and no right finding will be hidden there.
 
 ## ARM
 
