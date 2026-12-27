@@ -259,6 +259,34 @@ Both changes started with a test that failed.
 
 Nothing was added for the missed arithmetic entries. No flag is known that would make those tests fail on x86-64.
 
+## False findings, with version 0.5.0
+
+The two lists above ask what the tool misses. This trial asks how often it reports something that is not there. The rule and the prediction were written on 27 December 2026, before any of these projects was built.
+
+### Which projects
+
+The projects are source packages of Ubuntu 24.04, taken by rule and not by hand. A package is a candidate if it builds with CMake, has at most 12 build dependencies and an archive of at most 3 MB, and needs no desktop, GPU, Python, Java or MPI packages. That leaves 793. Another 41 went out because an earlier trial had used them or their names appear in its notes. The list of the first trial is only partly preserved, so an overlap can't be ruled out completely.
+
+The candidates were put in the order of the SHA-256 of `rsOtherBuild 0.5.0 ` followed by the package name. The first 30 with a `CMakeLists.txt` at the top and a call to `add_test` or a `discover_tests` function make up the list. Its SHA-256 is `d86e6d02815603d78e4f8797b3ea6776ddc09357bbda685fa15dbd1c097baa55`.
+
+Every option of the top `CMakeLists.txt` with TEST in its name is switched on. If the project does not configure that way, it gets a second try without options. A project is left out, with the reason counted, if it still does not configure, if no test passes twice, or if the normal build and its two test runs take more than 8 minutes on two cores. The list is worked through until 12 projects have been checked. If it ends with fewer than 8, it goes on in the same order.
+
+### What counts as false
+
+All seven settings run, without `--fast`. Every finding is traced to its cause by hand. It is false if
+
+1. the test also fails in a fresh normal build, or passes under the setting in a fresh build,
+2. the cause is the tool or the machine: a time limit, the load, the disk, the memory, the name or place of the build folder, or a flag the setting should not have changed,
+3. the cause is a library that was compiled before, so that a machine of the other kind would not have the problem.
+
+It is right if the project or its test leans on something the compiler may choose, reads memory nobody wrote, or works inside an `assert`. A test that is too strict counts as right, because the README says so. A finding whose cause stays unknown is counted on its own and not as right.
+
+A wrong statement in the report without a finding, such as "no difference" where a setting never reached the code, is counted separately. Time and the most disk space in use at once are noted for each project.
+
+### Prediction
+
+Between 0 and 3 findings in all, none of them false. Most of these packages are also built for 64-bit ARM, where `char` is unsigned and arithmetic is fused, so most mistakes of that kind should be gone already.
+
 ## ARM
 
 Compilers were asked, not only their manuals. On 64-bit ARM Linux with GCC 13 and Clang 18:
