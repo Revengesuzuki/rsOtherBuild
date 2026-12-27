@@ -406,6 +406,29 @@ All of this started with a test that failed.
 - While the wrong statements were looked into, a worse one turned up. If a project puts its programs into its source folder, each build overwrites the programs of the last one. The repeats of the normal build then ran the wrong program, so a right finding was called unsteady. A program that did not build was replaced by an older one, and its test was counted as passed. None of the 75 projects of the two lists does this in its top `CMakeLists.txt`. Each build now gets its own copy of the source folder in that case.
 - The message about missing tests names the project's options for tests that are off.
 
+## Programs in the source folder, with version 0.7.0
+
+Version 0.7.0 gives each build its own copy of the source if a project puts its programs there. So far that was only shown on the small projects of the test suite and on one project whose setting was changed for it. Rule, measure and prediction were written on 27 December 2026, before any of these projects was built.
+
+### Which projects
+
+Of 945 CMake packages in Ubuntu 24.04 with an archive of at most 10 MB, four put something they build into the source folder and also register tests. That is too few, so the projects come from GitHub's code search: `CMakeLists.txt` files that contain `add_test` and set `RUNTIME_OUTPUT_DIRECTORY` to a source folder, first five pages, and the same for `EXECUTABLE_OUTPUT_PATH`, first two pages. That gave 141 projects.
+
+A project stays if it has a `CMakeLists.txt` at the top, at most 100 MB of files, and both lines outside of comments. 69 do. They are put in the order of the SHA-256 of `rsOtherBuild 0.7.0 ` followed by owner and name, each at the commit of that day. The SHA-256 of the list is `e9fc75101399f89547e7b37f04f2c6fe7e175d9589ad2000934b17a2807b29e0`.
+
+Test options are switched on as in the trials above, and the reasons to leave a project out are the same. A project for which the tool makes no copies is counted on its own, because it does not show anything here. The list is worked through until 10 projects have been checked with copies. If it ends before that, the number is what it is.
+
+### What is measured
+
+1. Findings are traced to their cause and called right, false or unknown, as above.
+2. Nothing in the original source folder may change after the normal build that finds the programs there. Every file that is new or has a later time is a failure.
+3. Each build has to use its own programs. The programs in the copy for `other-compiler` have to come from Clang, those of the normal build must not.
+4. A mistake is planted, to see whether it is found: every source file gets a start-up function that ends the program if `char` is unsigned. Each test that starts a program of the project then has to be reported under `unsigned-char`. Versions 0.6.0 and 0.7.0 are both run on this.
+
+### Prediction
+
+About one in four projects can be used, the rest does not configure or has no test that passes. Points 2 and 3 hold everywhere. Version 0.7.0 finds the planted mistake in every test that starts a program of the project, and version 0.6.0 finds it nowhere. Between 0 and 4 findings without the plant, at most one of them false.
+
 ## ARM
 
 Compilers were asked, not only their manuals. On 64-bit ARM Linux with GCC 13 and Clang 18:
