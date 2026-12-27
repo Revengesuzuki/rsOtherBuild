@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.0
+
+- `--drop-objects` deletes object files after each build, so a check needs less disk space.
+- A build that stops because the disk or the memory is full is no longer reported as a finding of `unsigned-char`. Before, the full disk was named as a file that does not compile.
+- If more tests than `--max-repeat` allows pass only under a setting, the report says how many were left out.
+- PLAN.md has the results of the three entries that were missing from the second trial.
+
 ## 0.4.0
 
 - A test that fails in the normal build and passes every time under a setting is named in the report, with the setting. It doesn't count as a finding.

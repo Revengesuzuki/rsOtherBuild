@@ -204,7 +204,7 @@ No entry was found about the order of arguments or of globals, so this list says
 
 ### Result of the second list
 
-14 of the 23 entries could be used. "Used" and "caught" are for version 0.3.0 as it was released.
+14 of the 23 entries could be used at first. Three were measured later and have their own section below. "Used" and "caught" are for version 0.3.0 as it was released.
 
 | Kind | Used | Caught | Missed |
 |---|---|---|---|
@@ -236,15 +236,25 @@ Left out, 6:
 
 Three more were not measured, because the disk filled up when it was their turn: two about arithmetic and one about unset memory.
 
-Two things differ from the plan. "After" was only run where "before" had a finding, since nothing else can count as caught. And the largest project was checked with `fused-math` alone, the setting its entry is about, because one build takes about 18 minutes. Its two finished trees and a half-finished one took 47 GB.
+Three things differ from the plan. In four projects a few lines of source or CMake were changed as well, the same way in both versions, because flags were not enough for the new compiler: `-Werror` and `-ansi` were taken out, the C++ standard was raised, a missing `#include` was added, and one type conversion was written out. "After" was only run where "before" had a finding, since nothing else can count as caught. And the largest project was checked with `fused-math` alone, the setting its entry is about, because one build takes about 18 minutes. Its two finished trees and a half-finished one took 47 GB.
 
 One project also showed a difference that has nothing to do with its entry and is the same before and after. It is not named here and nobody was told.
+
+### The three left over
+
+They were measured on 27 December 2026, again with version 0.3.0 and only under the settings their entries are about. None of them was caught.
+
+- Arithmetic: 459 tests were compared under `fused-math`, among them the two that the entry is about. All pass before the fix. Predicted as caught, so another miss. Part of the code behind those two is Fortran, which the tool leaves as it is. Built by hand with the same flags for Fortran, they pass as well.
+- Unset memory: 126 tests were compared under `dirty-heap` and `stack-pattern` without a difference. The test does read a variable that nobody set, but it only asks whether the value differs from one particular number. Any pattern does. Predicted as missed. One missing `#include` was added in both versions.
+- Arithmetic: left out, because the project does not compile with the library version in Ubuntu 24.04.
+
+That makes 16 used, 5 caught and 11 missed for the second list, and 7 left out. Over both lists it is 3 of 15 for arithmetic and 0 of 4 for unset memory. With the changes of version 0.4.0 below it is 6 of 16.
 
 ### What changed because of it
 
 Both changes started with a test that failed.
 
-- The tool finds the folder that `ctest` has to start from when a project calls `enable_testing()` only further down. The entry that was never checked is then caught, by `other-compiler`: the test compared numbers that belong to different inputs. That makes 6 of 14, which is not a blind number.
+- The tool finds the folder that `ctest` has to start from when a project calls `enable_testing()` only further down. The entry that was never checked is then caught, by `other-compiler`: the test compared numbers that belong to different inputs. That made 6 of the first 14, which is not a blind number.
 - A test that fails in the normal build and passes under a setting is named. One entry was about a test that only works without asserts, and version 0.3.0 had nothing to say about that kind of mistake. In that project itself the test also fails without asserts here, because of something else, so the change is only shown by the tool's own tests.
 
 Nothing was added for the missed arithmetic entries. No flag is known that would make those tests fail on x86-64.
@@ -285,7 +295,9 @@ Two of the six settings of version 0.2.0 have no known way there and there is no
 - When `fused-math` fails, a control build with the same CPU flags but no fusing decides which of the two is to blame.
 - If the normal build already behaves the way a setting asks for, the setting is reported as no different from the normal build.
 - Files that fail to build in the normal build too are reported once, with that build, and not again under every setting.
-- The rules are covered by tests, and each of 32 rules was broken on purpose to see a test fail.
+- `--drop-objects` is an option and not the default, because it helps less than expected and a test may want to build something. On 11 projects, checked with three settings each and measured about twice a second, the peak fell to 42%, 61%, 63%, 67%, 70%, 72%, 73%, 80%, 86%, 92% and 99%. The results were the same with and without it. The last build always needs its objects while it links, so the peak can't fall by more than what the finished trees hold.
+- A full disk was tried for real, on a 3 MB file system. Version 0.4.0 reported it as a file that does not compile with `unsigned-char`.
+- The rules are covered by tests, and each of 32 rules was broken on purpose to see a test fail. The two rules that came with version 0.4.0 were broken later, in 16 ways. The tests noticed 6. One way changes nothing, and for the other 9 there are tests now.
 - No server, no paid service, no telemetry.
 
 ## Schedule
