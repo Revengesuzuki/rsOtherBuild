@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.7.0
+
+- A test that fails where parts of the build are missing counts again if the missing parts are not the reason. The tool runs the suite in a copy of the normal build that lacks the same files. A test that passes there fails because of the setting.
+- Projects that put their programs into the source folder are checked properly. Every build used to overwrite the programs of the normal build, so a test that failed only under a setting was called unsteady. A program that did not build was replaced by the one from another build. Now each build gets its own copy of the source.
+- A test whose program can't start because a shared library is not found is no longer a finding. It is listed as "not started".
+- `fused-math` names the reason if a project builds without optimisation. Before, it named another flag.
+- `reverse-init` is "not applied" if the build links nothing. Before, it said "no difference".
+- PLAN.md has a second trial on false findings: 13 projects, 2 findings, one of them false.
+- If CTest finds no tests, the message names the project's options for tests that are off.
+
 ## 0.6.0
 
 - A test that fails under a setting is no longer a finding if part of that build is missing, for example because the other compiler stopped at one file or `--build-timeout` was over. It is listed as "missing parts".

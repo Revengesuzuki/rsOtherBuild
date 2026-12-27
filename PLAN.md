@@ -30,7 +30,7 @@ The standard leaves four of these to the compiler: the sign of `char`, fused ari
 6. A file that compiles normally and stops the build under `unsigned-char` or `signed-char` is a finding. Under other settings a failed build is only mentioned.
 7. Flags that the user passes come after the flags of a setting, so they win.
 8. Anything that was not checked is never called passed.
-9. A test that fails where part of the setting's build is missing is listed and not counted. So is a test that ends with SIGKILL.
+9. A test that fails where part of the setting's build is missing is listed and not counted, unless it passes in a copy of the normal build that lacks the same files. A test that ends with SIGKILL, or whose program finds no shared library, is not counted either.
 
 The exit code is 1 when there is at least one finding.
 
@@ -347,6 +347,64 @@ Tests that are listed as "missing parts" or "killed" are traced as well. For eac
 ### Prediction
 
 Between 0 and 3 findings, and none of them false. If one is false, its cause will be a new one. One or two projects will have a setting whose build is incomplete, most likely under `other-compiler`, and no right finding will be hidden there.
+
+### Result
+
+33 of the 45 projects were looked at before 12 had been checked. 13 are counted here, with 222 tests that pass twice. One of them had been left out by mistake, because a library was missing on the machine, and was made up for at the end.
+
+| Left out because | Projects |
+|---|---|
+| no test is registered with CTest, with the options or without | 15 |
+| it does not configure | 3 |
+| the normal build is too slow | 1 |
+| no test passes twice | 1 |
+
+11 projects had no finding. The other two had one each:
+
+- One is right. With `unsigned-char` a test hangs. The project has a type for signed bytes that is a plain `char`. In a copy where that type is `signed char`, the test passes under the setting.
+- One is false. With `other-compiler` a program does not start, because a shared library is not found. The project builds its programs without a search path for its own library, and 120 of its 121 tests fail in the normal build for that reason. This one passes there because it does not use the library and GCC on Ubuntu leaves out what is not used. Clang does not.
+
+So the prediction was wrong again about "none of them false", and right that the cause would be a new one.
+
+Two statements in the reports were wrong without a finding:
+
+- `reverse-init` said "no difference" for a project that links nothing.
+- `fused-math` was "not applied" in a project that builds without optimisation, which is true, but the report blamed `-std=c++11`.
+
+Two projects had an incomplete build with `other-compiler`. No test was listed as "missing parts" or "killed", so nothing right was hidden.
+
+A run took between 36 seconds and 22 minutes, and in the middle 7 times as long as the normal build with its two test runs. The most disk space in use at once was between 2 MB and 1.7 GB.
+
+Version 0.7.0 ran again on 12 of the 13 projects, one of them with the two settings in question only. The right finding is still there, the false one is listed as "not started", and the other ten have none as before. This is not a blind result.
+
+A mistake in the script first counted the whole run against the limit of 8 minutes instead of the normal build. The four projects it had left out for that reason ran again. Three of them could be used.
+
+### When part of the build is missing
+
+Since version 0.6.0 a failing test was not counted if part of that setting's build was missing. That also hides right findings. The question was whether some of them can be told apart safely.
+
+Looking at the program of the test is not enough, because a script can start other programs. So the tool tries it out. It copies the normal build, leaves out every file that the other build lacks, and runs the whole suite there. A test that still passes, in the suite and three more times on its own, does not need the missing files. It fails because of the setting, and it counts.
+
+Three things would make that wrong, and each has a test:
+
+- A test reads what an earlier test left behind. The whole suite runs in the copy, so the earlier test fails there too.
+- A build that was stopped by a time limit, a full disk or a crash can hold files that are half written. Nothing is concluded then.
+- A test starts a build of its own and makes the missing files in the copy. Nothing is concluded then either.
+
+This was measured on eight projects from both lists. The "other compiler" was GCC again, behind a script that refused one source file, a different one each time. Nothing else differed, so every finding would have been false. In 47 such builds 126 tests failed because of the gap, 110 of them scripts that start one program. None was counted. The first version of the change did count one test in one project, in all 8 builds that were tried. That test installs the project first, which is how the third point got on the list.
+
+The other direction was tried on two more projects. One file was refused, and the script also made a few other programs end as soon as they start. 15 tests failed because of that, 7 of them scripts. All 15 were counted. With version 0.6.0 none of them would have been.
+
+One way to be wrong is left: a build step that fails but still leaves a finished file with the wrong content.
+
+### What else changed
+
+All of this started with a test that failed.
+
+- A test whose program can't start because a shared library is not found is listed as "not started" and not counted.
+- `reverse-init` is "not applied" if nothing is linked, and `fused-math` names missing optimisation as the reason.
+- While the wrong statements were looked into, a worse one turned up. If a project puts its programs into its source folder, each build overwrites the programs of the last one. The repeats of the normal build then ran the wrong program, so a right finding was called unsteady. A program that did not build was replaced by an older one, and its test was counted as passed. None of the 75 projects of the two lists does this in its top `CMakeLists.txt`. Each build now gets its own copy of the source folder in that case.
+- The message about missing tests names the project's options for tests that are off.
 
 ## ARM
 

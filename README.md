@@ -55,8 +55,8 @@ It was tested with GCC 13, Clang 18.1, LLD 18 and CMake 3.28 and 3.31 on Ubuntu 
 Each [release](https://github.com/Revengesuzuki/rsOtherBuild/releases) has an archive for x86-64 and one for ARM. The program inside is a single file with no libraries to install:
 
 ```sh
-tar xzf rsotherbuild-0.6.0-linux-x86_64.tar.gz
-./rsotherbuild-0.6.0-linux-x86_64/bin/rsotherbuild path/to/project
+tar xzf rsotherbuild-0.7.0-linux-x86_64.tar.gz
+./rsotherbuild-0.7.0-linux-x86_64/bin/rsotherbuild path/to/project
 ```
 
 To build it yourself you need a C++20 compiler:
@@ -81,11 +81,13 @@ Some projects keep their tests out of a plain build. If the tool says that test 
 rsotherbuild path/to/project --target build_tests
 ```
 
+If the tool finds no tests at all, it names the options of the project that have TEST in their name and are off.
+
 Tests have to be registered with CTest. If a project calls `enable_testing()` only in one subfolder, the tool finds that folder by itself. With several such folders it stops and says so.
 
 Builds go to `rsotherbuild-work` in the current folder. Trees with nothing to look at are deleted at the end. Until then each one needs as much space as a normal build. `--drop-objects` deletes the object files after each build, before the tests run. On 11 projects the most space in use at once fell to between 42% and 99%, with 72% in the middle. A test that starts a build of its own then has to compile everything again.
 
-The tool does not write to your source folder, though your own CMake files and tests might.
+The tool does not write to your source folder, though your own CMake files and tests might. Some projects put their programs there, in a folder such as `bin`. Every build would then overwrite the programs of the last one, so each build gets its own copy of the source folder, without build folders that lie in it.
 
 `rsotherbuild --help` lists the other options, among them `--only`, `--skip`, `--json` and `--test-timeout`.
 
@@ -135,7 +137,8 @@ A test that finishes quickly and then runs into the time limit under a setting i
 
 - whose repeats disagree,
 - that the system killed, which happens when memory runs out,
-- that fails where part of the build is missing, because it may only miss a program or a file.
+- that could not start because a shared library was not found,
+- that fails where part of the build is missing, because it may only miss a program or a file. To find out, the tool runs the suite in a copy of the normal build that lacks the same files. If the test still passes there, it does count.
 
 A test can also be the wrong way round: it fails in the normal build and passes every time under a setting. The report names such a test and the setting, since that often points to the cause. It isn't counted as a finding, because the test fails without this tool too.
 
@@ -145,7 +148,7 @@ Whatever kept a test from being checked is spelled out:
 
 | In the list | Meaning |
 |---|---|
-| not applied | your project sets a flag later on the command line that cancels ours, for instance `-fsigned-char` |
+| not applied | your project sets a flag later on the command line that cancels ours, for instance `-fsigned-char`, or it links nothing that `reverse-init` could change |
 | applied to 20 of 64 source files | the same, for some files only |
 | same as normal | the normal build already behaves this way |
 | did not configure, did not build | comes with the first error |
@@ -165,7 +168,7 @@ A difference is not always a bug in your program. The test itself may be too str
 runs-on: ubuntu-24.04  # or ubuntu-24.04-arm
 steps:
   - uses: actions/checkout@v5
-  - uses: Revengesuzuki/rsOtherBuild@v0.6.0
+  - uses: Revengesuzuki/rsOtherBuild@v0.7.0
     with:
       cmake-args: |
         -DMYLIB_TESTS=ON
@@ -191,7 +194,7 @@ Tests that share files should not run at the same time, so the tool runs one tes
 
 What it misses was tried on two lists of projects that had once fixed a mistake of this kind. Version 0.2.0 found 6 of 16 mistakes, version 0.3.0 found 5 of 16 others. It is good at the sign of `char`, with 8 of 9. It is poor at tests that compare floating point numbers too strictly, with 3 of 15: most of those pass with fused arithmetic too.
 
-What it reports for no reason was tried on 12 projects picked by a fixed rule. Version 0.5.0 reported 21 differences in two of them. 20 were false and had one cause, a program that LLD could not link. Version 0.6.0 no longer counts such cases. The cause of the last one was not found.
+What it reports for no reason was tried on projects picked by a fixed rule. In the first 12, version 0.5.0 reported 21 differences. 20 were false and had one cause, a program that LLD could not link. The cause of the last one was not found. In the next 13, version 0.6.0 reported two. One was a mistake with the sign of `char`, the other was false, because a program did not find its library. Neither of these two known causes is counted any more.
 
 [PLAN.md](PLAN.md) has the details of these trials and the measurements behind the choices made here.
 
