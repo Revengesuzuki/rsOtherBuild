@@ -204,6 +204,14 @@ Reach measure_lld(const fs::path& build_dir) {
     return r;
 }
 
+bool only_gcc_lto(const std::vector<CompileCommand>& commands) {
+    return !commands.empty() && std::all_of(commands.begin(), commands.end(), [](const CompileCommand& c) {
+        std::string lto = last_flag(c.argv, [](const std::string& a) { return starts(a, "-flto") || a == "-fno-lto"; });
+        std::string fat = last_flag(c.argv, [](const std::string& a) { return a == "-ffat-lto-objects" || a == "-fno-fat-lto-objects"; });
+        return starts(lto, "-flto") && fat != "-ffat-lto-objects";
+    });
+}
+
 Reach measure_heap(const std::vector<CompileCommand>& normal) {
     Reach r;
     for (const auto& c : normal) {

@@ -39,6 +39,8 @@ Kind judge(const std::vector<TestResult>& normal, const std::vector<TestResult>&
         }
     }
     if (slow) return Kind::too_slow;
+    for (const auto& r : changed)
+        if (r.reason.find("killed") != std::string::npos) return Kind::killed;
     return stopped == changed.size() ? Kind::hang : Kind::failure;
 }
 

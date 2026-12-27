@@ -56,11 +56,44 @@ std::vector<std::string> Tree::build_command() const {
     return c;
 }
 
-bool Tree::configure() const { return run({configure_command(), build_env, {}, log("configure"), build_timeout}).ok(); }
+bool Tree::configure() const {
+    Exit e = run({configure_command(), build_env, {}, log("configure"), build_timeout});
+    late = e.timed_out;
+    return e.ok();
+}
 bool Tree::build() const {
-    bool ok = run({build_command(), build_env, {}, log("build"), build_timeout}).ok();
+    Exit e = run({build_command(), build_env, {}, log("build"), build_timeout});
+    late = e.timed_out;
     if (!keep_objects) drop_objects();
-    return ok;
+    return e.ok();
+}
+
+std::string Tree::why(const std::string& step, const std::string& known) const {
+    if (late) return "stopped after " + std::to_string(static_cast<int>(build_timeout)) + " s, the limit of --build-timeout";
+    std::string text = read_file(log(step));
+    if (std::string t = not_about_the_code(text); !t.empty()) return t;
+    if (!known.empty()) {
+        auto old = split_lines(known), lines = split_lines(text);
+        std::set<std::string> seen(old.begin(), old.end()), files;
+        // another compiler puts it in other words, so a file with an error in both is skipped as well
+        auto file = [](const std::string& l) { return l.find("error: ") == l.npos ? std::string() : l.substr(0, l.find(':')); };
+        for (const auto& l : old) files.insert(file(l));
+        std::erase_if(lines, [&](const std::string& l) { return seen.count(l) > 0 || (!file(l).empty() && files.count(file(l)) > 0); });
+        text = join(lines, "\n");
+    }
+    return first_error(text);
+}
+
+std::set<fs::path> Tree::made() const {
+    std::set<fs::path> out;
+    std::error_code ec;
+    for (fs::recursive_directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec), end; it != end; it.increment(ec)) {
+        if (ec) break;
+        std::string file = it->path().filename().string();
+        if (it->is_directory(ec) && (file == "CMakeFiles" || file == "Testing")) it.disable_recursion_pending();
+        else if (!it->is_directory(ec) && file.rfind(".ninja_", 0) != 0) out.insert(it->path().lexically_relative(dir));
+    }
+    return out;
 }
 
 void Tree::drop_objects() const {
@@ -158,9 +191,9 @@ std::string first_error(const std::string& log) {
     return vague;
 }
 
-std::string out_of_room(const std::string& log) {
+std::string not_about_the_code(const std::string& log) {
     for (const auto& l : split_lines(log))
-        for (const char* mark : {"No space left on device", "Disk quota exceeded", "Cannot allocate memory", "out of memory allocating", "Killed signal terminated program"})
+        for (const char* mark : {"No space left on device", "Disk quota exceeded", "Cannot allocate memory", "out of memory allocating", "Killed signal terminated program", "internal compiler error", "clang frontend command failed"})
             // " | " marks a quoted line of source, which may hold the same words
             if (l.find(mark) != std::string::npos && l.find(" | ") == std::string::npos) return printable(trim(l).substr(0, 300));
     return {};

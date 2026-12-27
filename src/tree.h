@@ -1,6 +1,7 @@
 #pragma once
 #include <filesystem>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -33,6 +34,12 @@ struct Tree {
     std::vector<std::string> build_command() const;
     bool configure() const;
     bool build() const;
+    // Why the last configure() or build() failed, on one line, without what the log `known` has too.
+    // Empty if the log does not say.
+    std::string why(const std::string& step, const std::string& known = {}) const;
+    // Everything a build has made so far, apart from CMake's and Ninja's own files.
+    std::set<std::filesystem::path> made() const;
+    mutable bool late = false;  // the last of the two was stopped by build_timeout
     // Deletes the object files CMake keeps for linking. Tests run without them, and a later
     // build makes them again.
     void drop_objects() const;
@@ -51,8 +58,8 @@ struct Tree {
 // The first compiler or CMake error in a log, on one line.
 std::string first_error(const std::string& log);
 
-// The line that says the machine ran out of disk space or memory, empty if none does. Such an
-// error says nothing about the code.
-std::string out_of_room(const std::string& log);
+// The line that says the machine ran out of disk space or memory, or that the compiler itself
+// crashed. Empty if none does.
+std::string not_about_the_code(const std::string& log);
 
 }  // namespace rsob

@@ -62,7 +62,7 @@ struct SettingResult {
     bool incomplete_build = false;
     std::string error;
     std::vector<Finding> findings;
-    std::vector<Finding> doubtful;         // too slow or unsteady
+    std::vector<Finding> doubtful;         // failed, but not because of the setting as far as anyone can tell
     std::vector<std::string> passes_only_here;  // fail in the normal build every time, not a finding
     std::vector<std::string> passes_not_repeated;  // seen to pass here once, beyond max_repeat_tests
     std::vector<std::string> not_repeated; // over the limit of --max-repeat-tests
@@ -70,7 +70,7 @@ struct SettingResult {
     std::vector<std::string> together;  // with --fast, the settings that shared this build
     double seconds = 0;
 
-    bool complete() const { return status == Status::checked && ran == expected && !incomplete_build && not_repeated.empty() && reach.applied == reach.files; }
+    bool complete() const { return status == Status::checked && ran == expected && !incomplete_build && not_repeated.empty() && doubtful.empty() && reach.applied == reach.files; }
 };
 
 struct Report {

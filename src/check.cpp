@@ -8,6 +8,7 @@
 #include <fstream>
 #include <map>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <thread>
 
@@ -202,7 +203,7 @@ private:
         drop(base_);
         r.compiler = trim(split_lines(capture({cxx_, "--version"}) + "\n").front());
         if (!base_.configure()) {
-            r.error = "The normal build does not configure. " + first_error(read_file(base_.log("configure"))) + "\nLog: " + base_.log("configure").string();
+            r.error = "The normal build does not configure. " + base_.why("configure") + "\nLog: " + base_.log("configure").string();
             return false;
         }
         normal_db_ = read_compile_db(base_.dir);
@@ -213,7 +214,8 @@ private:
             return false;
         }
         r.normal_incomplete = !base_.build();
-        if (r.normal_incomplete) r.normal_error = first_error(read_file(base_.log("build")));
+        if (r.normal_incomplete) r.normal_error = base_.why("build");
+        made_ = base_.made();
         normal_incomplete_ = r.normal_incomplete;
         auto one = base_.run_tests({}, o_.test_timeout, o_.test_jobs);
         auto two = base_.run_tests({}, o_.test_timeout, o_.test_jobs);
@@ -228,6 +230,12 @@ private:
             return false;
         }
         return true;
+    }
+
+    // Files of the normal build that this one did not make.
+    bool lacks_something(const Tree& t) const {
+        auto here = t.made();
+        return !std::includes(here.begin(), here.end(), made_.begin(), made_.end());
     }
 
     // Three runs of one test, alone.
@@ -298,6 +306,7 @@ private:
             case SettingId::reverse_init: {
                 std::string lld = find_versioned("ld.lld");
                 if (lld.empty()) return gave_up(x, Status::not_available, "ld.lld is not installed");
+                if (!clang_ && only_gcc_lto(normal_db_)) return gave_up(x, Status::not_available, "the project uses -flto, and LLD can't link what GCC makes with it");
                 if (fs::path(lld).filename() != "ld.lld") {
                     // compilers only look for the plain name
                     fs::path bin = work_ / "bin";
@@ -423,19 +432,19 @@ private:
             x.configure_command = t.configure_command();
             x.build_command = t.build_command();
             if (!ok) {
-                x.error = first_error(read_file(t.log("configure")));
+                x.error = t.why("configure");
                 gave_up(x, Status::not_configured, t.log("configure").string());
                 return x;
             }
             if (from_commands && nothing_changed(x)) { finish(x, t); return x; }
             // errors that the normal build has as well are reported once, with that build
-            if (!t.build() && !normal_incomplete_) {
+            if (!t.build() && (!normal_incomplete_ || lacks_something(t))) {
                 x.incomplete_build = true;
-                std::string log = read_file(t.log("build")), trouble = out_of_room(log);
-                x.error = trouble.empty() ? first_error(log) : trouble;
+                x.error = t.why("build", normal_incomplete_ ? read_file(base_.log("build")) : "");
+                bool trouble = t.late || !not_about_the_code(read_file(t.log("build"))).empty();
                 // On the other kind of machine the same code stops the build. Another compiler has
                 // its own warnings and gaps, so for that one it is not a finding.
-                if (s.id == SettingId::char_sign && trouble.empty() && !x.error.empty()) {
+                if (s.id == SettingId::char_sign && !trouble && !normal_incomplete_ && !x.error.empty()) {
                     Finding f;
                     f.test = file_in_error(x.error, base_.source);
                     f.kind = Kind::no_build;
@@ -461,7 +470,7 @@ private:
         if (x.ran == 0) {
             if (!x.findings.empty()) return x;
             x.status = Status::not_built;
-            if (x.error.empty()) x.error = first_error(read_file(t.log("build")));
+            if (x.error.empty()) x.error = t.why("build");
             if (x.error.empty()) x.error = "ctest ran none of the tests, see " + t.log("test").string();
             finish(x, t);
             return x;
@@ -477,6 +486,8 @@ private:
             Finding f;
             f.test = d.name;
             f.kind = judge(a, b);
+            // the test may only miss a program or a file that was not built
+            if (is_finding(f.kind) && x.incomplete_build) f.kind = Kind::missing_parts;
             f.repeats = o_.repeat;
             for (const auto& r : a) { f.normal_passed += r.outcome == Outcome::passed; f.normal_seconds = std::max(f.normal_seconds, r.seconds); }
             for (const auto& r : b) {
@@ -541,6 +552,7 @@ private:
     std::string cc_, cxx_;
     bool clang_ = false;
     bool normal_incomplete_ = false;
+    std::set<fs::path> made_;  // what the normal build made, before its tests ran
     Tree base_;
     std::vector<CompileCommand> normal_db_;
     std::map<std::string, std::vector<TestResult>> repeats_;

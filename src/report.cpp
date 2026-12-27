@@ -36,6 +36,8 @@ const char* kind_name(Kind k) {
         case Kind::too_slow: return "too slow";
         case Kind::unsteady: return "unsteady";
         case Kind::no_build: return "does not build";
+        case Kind::killed: return "killed";
+        case Kind::missing_parts: return "missing parts";
     }
     return "";
 }
@@ -49,19 +51,21 @@ std::string result_line(const SettingResult& s) {
         case Status::not_built: return std::string(status_name(s)) + (s.error.empty() ? "" : ": " + s.error);
         default: return std::string(status_name(s)) + ": " + s.note;
     }
-    size_t fails = 0, hangs = 0, slow = 0, unsteady = 0;
+    size_t fails = 0, hangs = 0, slow = 0, unsteady = 0, killed = 0, missing = 0;
     bool no_build = false;
     for (const auto& f : s.findings) {
         if (f.kind == Kind::no_build) no_build = true;
         else (f.kind == Kind::hang ? hangs : fails)++;
     }
     if (no_build) p.push_back("does not build only here: " + s.error);
-    for (const auto& f : s.doubtful) (f.kind == Kind::too_slow ? slow : unsteady)++;
+    for (const auto& f : s.doubtful) (f.kind == Kind::too_slow ? slow : f.kind == Kind::killed ? killed : f.kind == Kind::missing_parts ? missing : unsteady)++;
     if (fails) p.push_back(count(fails, "test fails", "tests fail") + " only here");
     if (hangs) p.push_back(count(hangs, "test hangs", "tests hang") + " only here");
     if (s.findings.empty()) p.push_back("no difference in " + count(static_cast<size_t>(s.ran) - s.doubtful.size() - s.not_repeated.size(), "test", "tests"));
     if (slow) p.push_back(count(slow, "slow test", "slow tests") + " ran out of time");
     if (unsteady) p.push_back(count(unsteady, "unsteady test", "unsteady tests"));
+    if (killed) p.push_back(count(killed, "test was", "tests were") + " killed by the system, which happens when memory runs out");
+    if (missing) p.push_back(count(missing, "test fails", "tests fail") + " where parts of the build are missing");
     if (!s.not_repeated.empty()) p.push_back(std::to_string(s.not_repeated.size()) + " more failed and were not repeated");
     if (!s.passes_only_here.empty()) p.push_back(count(s.passes_only_here.size(), "test that fails normally passes", "tests that fail normally pass") + " here");
     if (!s.passes_not_repeated.empty()) p.push_back(std::to_string(s.passes_not_repeated.size()) + " more passed only here and were not repeated");

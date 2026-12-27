@@ -39,6 +39,9 @@ Reach measure_reach(const Setting& setting, const std::vector<CompileCommand>& n
 Reach measure_lld(const std::filesystem::path& build_dir);
 
 // Files built without a sanitizer that brings its own malloc.
+// True if GCC's -flto leaves every object file without ordinary machine code. LLD can't link those.
+bool only_gcc_lto(const std::vector<CompileCommand>& commands);
+
 Reach measure_heap(const std::vector<CompileCommand>& normal);
 
 }  // namespace rsob
