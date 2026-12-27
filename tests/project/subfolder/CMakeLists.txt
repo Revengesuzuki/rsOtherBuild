@@ -2,3 +2,4 @@
 enable_testing()
 add_executable(sign ../sign.cpp)
 add_test(NAME sign COMMAND sign)
+add_subdirectory(deeper)
