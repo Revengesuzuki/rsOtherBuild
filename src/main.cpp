@@ -42,6 +42,7 @@ in every build and lists the tests that pass normally and fail only there.
   --fast               try the settings that only add flags in one build first,
                        and one by one if a test differs there
   --ccache             compile through ccache
+  --drop-objects       delete object files after each build, to save disk space
   --strict             exit with 3 if there is no finding but something was not checked
   --version, --help
 
@@ -122,6 +123,7 @@ int run(int argc, char** argv) {
         else if (a == "--other-cc") o.other_cc = value();
         else if (a == "--json") json = value();
         else if (a == "--markdown") markdown = value();
+        else if (a == "--drop-objects") o.drop_objects = true;
         else if (a == "--strict") strict = true;
         else if (a.size() > 1 && a[0] == '-') throw std::runtime_error("Unknown option: " + a);
         else if (!o.source.empty()) throw std::runtime_error("Only one project folder can be checked at a time.");

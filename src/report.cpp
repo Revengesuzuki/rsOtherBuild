@@ -64,6 +64,7 @@ std::string result_line(const SettingResult& s) {
     if (unsteady) p.push_back(count(unsteady, "unsteady test", "unsteady tests"));
     if (!s.not_repeated.empty()) p.push_back(std::to_string(s.not_repeated.size()) + " more failed and were not repeated");
     if (!s.passes_only_here.empty()) p.push_back(count(s.passes_only_here.size(), "test that fails normally passes", "tests that fail normally pass") + " here");
+    if (!s.passes_not_repeated.empty()) p.push_back(std::to_string(s.passes_not_repeated.size()) + " more passed only here and were not repeated");
     if (s.ran < s.expected) p.push_back(std::to_string(s.expected - s.ran) + " of " + std::to_string(s.expected) + " did not run");
     if (s.incomplete_build && !no_build) p.push_back("some files did not build: " + s.error);
     if (s.reach.applied < s.reach.files) {
@@ -211,7 +212,7 @@ std::string json_report(const Report& r) {
         for (size_t k = 0; k < s.findings.size(); ++k) out += (k ? ",\n       " : "") + finding_json(s.findings[k]);
         out += "],\n     \"not_counted\": [";
         for (size_t k = 0; k < s.doubtful.size(); ++k) out += (k ? ",\n       " : "") + finding_json(s.doubtful[k]);
-        out += "], \"passes_only_here\": " + strings(s.passes_only_here) + ", \"not_repeated\": " + strings(s.not_repeated) + ", \"together\": " + strings(s.together) + ", \"configure\": " + strings(s.configure_command) + ", \"build\": " + strings(s.build_command) + "}";
+        out += "], \"passes_only_here\": " + strings(s.passes_only_here) + ", \"passes_not_repeated\": " + strings(s.passes_not_repeated) + ", \"not_repeated\": " + strings(s.not_repeated) + ", \"together\": " + strings(s.together) + ", \"configure\": " + strings(s.configure_command) + ", \"build\": " + strings(s.build_command) + "}";
     }
     return out + "\n  ]\n}\n";
 }

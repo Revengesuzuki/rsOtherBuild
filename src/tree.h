@@ -24,6 +24,7 @@ struct Tree {
     std::string generator;
     int jobs = 1;
     double build_timeout = 0;
+    bool keep_objects = true;
     using Env = std::vector<std::pair<std::string, std::string>>;
     std::string launcher;  // ccache, or empty
     Env build_env;
@@ -32,6 +33,9 @@ struct Tree {
     std::vector<std::string> build_command() const;
     bool configure() const;
     bool build() const;
+    // Deletes the object files CMake keeps for linking. Tests run without them, and a later
+    // build makes them again.
+    void drop_objects() const;
 
     // Runs the whole suite, or only `test`. Empty when ctest left no readable result.
     std::optional<std::vector<TestResult>> run_tests(const Env& env, double timeout, int test_jobs, const std::string& test = {}) const;
@@ -46,5 +50,9 @@ struct Tree {
 
 // The first compiler or CMake error in a log, on one line.
 std::string first_error(const std::string& log);
+
+// The line that says the machine ran out of disk space or memory, empty if none does. Such an
+// error says nothing about the code.
+std::string out_of_room(const std::string& log);
 
 }  // namespace rsob

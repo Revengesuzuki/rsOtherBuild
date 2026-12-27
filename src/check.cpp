@@ -183,6 +183,7 @@ private:
         base_.generator = find_program("ninja").empty() ? "Unix Makefiles" : "Ninja";
         base_.jobs = o_.jobs > 0 ? o_.jobs : static_cast<int>(std::max(1u, std::thread::hardware_concurrency()));
         base_.build_timeout = o_.build_timeout;
+        base_.keep_objects = !o_.drop_objects;
         if (o_.ccache) {
             base_.launcher = find_program("ccache");
             if (base_.launcher.empty()) throw std::runtime_error("ccache was not found.");
@@ -430,10 +431,11 @@ private:
             // errors that the normal build has as well are reported once, with that build
             if (!t.build() && !normal_incomplete_) {
                 x.incomplete_build = true;
-                x.error = first_error(read_file(t.log("build")));
+                std::string log = read_file(t.log("build")), trouble = out_of_room(log);
+                x.error = trouble.empty() ? first_error(log) : trouble;
                 // On the other kind of machine the same code stops the build. Another compiler has
                 // its own warnings and gaps, so for that one it is not a finding.
-                if (s.id == SettingId::char_sign && !x.error.empty()) {
+                if (s.id == SettingId::char_sign && trouble.empty() && !x.error.empty()) {
                     Finding f;
                     f.test = file_in_error(x.error, base_.source);
                     f.kind = Kind::no_build;
@@ -491,7 +493,10 @@ private:
         }
         // The mistake can sit in the normal build: a test that always fails there and always passes here.
         for (const auto& name : newly_passing(base, results.value_or(std::vector<TestResult>()))) {
-            if (static_cast<int>(x.passes_only_here.size()) >= o_.max_repeat_tests) break;
+            if (static_cast<int>(x.passes_only_here.size()) >= o_.max_repeat_tests) {
+                x.passes_not_repeated.push_back(name);
+                continue;
+            }
             auto passed = [](const TestResult& r) { return r.outcome == Outcome::passed; };
             const auto& a = normal_repeat(name);
             auto b = repeat(t, x.setting.env, name, limit_);

@@ -57,7 +57,29 @@ std::vector<std::string> Tree::build_command() const {
 }
 
 bool Tree::configure() const { return run({configure_command(), build_env, {}, log("configure"), build_timeout}).ok(); }
-bool Tree::build() const { return run({build_command(), build_env, {}, log("build"), build_timeout}).ok(); }
+bool Tree::build() const {
+    bool ok = run({build_command(), build_env, {}, log("build"), build_timeout}).ok();
+    if (!keep_objects) drop_objects();
+    return ok;
+}
+
+void Tree::drop_objects() const {
+    std::error_code ec;
+    std::vector<fs::path> found;
+    for (fs::recursive_directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec), end; it != end; it.increment(ec)) {
+        if (ec) break;
+        std::string type = it->path().extension().string();
+        if ((type != ".o" && type != ".gch" && type != ".pch") || !it->is_regular_file(ec) || it->is_symlink(ec)) continue;
+        // CMake's own are in CMakeFiles/<target>.dir, any other may be something a test reads
+        fs::path below = it->path().lexically_relative(dir);
+        for (auto part = below.begin(); part != below.end(); ++part) {
+            if (*part != "CMakeFiles") continue;
+            if (++part != below.end() && part->extension() == ".dir") found.push_back(it->path());
+            break;
+        }
+    }
+    for (const auto& f : found) fs::remove(f, ec);
+}
 
 std::vector<std::string> Tree::test_command(double timeout, int test_jobs, const std::string& test) const {
     std::vector<std::string> c = {"ctest", "--test-dir", (tests.empty() ? dir : dir / tests).string(), "-j", std::to_string(test_jobs), "--timeout", std::to_string(static_cast<int>(timeout))};
@@ -134,6 +156,14 @@ std::string first_error(const std::string& log) {
             if (l.find(mark) != std::string::npos) return printable(trim(l).substr(0, 300));
     }
     return vague;
+}
+
+std::string out_of_room(const std::string& log) {
+    for (const auto& l : split_lines(log))
+        for (const char* mark : {"No space left on device", "Disk quota exceeded", "Cannot allocate memory", "out of memory allocating", "Killed signal terminated program"})
+            // " | " marks a quoted line of source, which may hold the same words
+            if (l.find(mark) != std::string::npos && l.find(" | ") == std::string::npos) return printable(trim(l).substr(0, 300));
+    return {};
 }
 
 }  // namespace rsob
