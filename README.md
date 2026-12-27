@@ -55,8 +55,8 @@ It was tested with GCC 13, Clang 18.1, LLD 18 and CMake 3.28 and 3.31 on Ubuntu 
 Each [release](https://github.com/Revengesuzuki/rsOtherBuild/releases) has an archive for x86-64 and one for ARM. The program inside is a single file with no libraries to install:
 
 ```sh
-tar xzf rsotherbuild-0.5.0-linux-x86_64.tar.gz
-./rsotherbuild-0.5.0-linux-x86_64/bin/rsotherbuild path/to/project
+tar xzf rsotherbuild-0.6.0-linux-x86_64.tar.gz
+./rsotherbuild-0.6.0-linux-x86_64/bin/rsotherbuild path/to/project
 ```
 
 To build it yourself you need a C++20 compiler:
@@ -131,11 +131,15 @@ If a test fails with `fused-math`, one more build with the same CPU flags and no
 
 The normal build runs its tests twice, and only tests that pass both times are compared. When one of them fails under a setting, it runs three more times on its own in both builds. It is reported if it passes every time in one and fails every time in the other.
 
-A test that finishes quickly and then runs into the time limit under a setting is reported as a hang. If it was already slow, it is listed but not counted. So is a test whose repeats disagree.
+A test that finishes quickly and then runs into the time limit under a setting is reported as a hang. If it was already slow, it is listed but not counted. So is a test
+
+- whose repeats disagree,
+- that the system killed, which happens when memory runs out,
+- that fails where part of the build is missing, because it may only miss a program or a file.
 
 A test can also be the wrong way round: it fails in the normal build and passes every time under a setting. The report names such a test and the setting, since that often points to the cause. It isn't counted as a finding, because the test fails without this tool too.
 
-A file that compiles normally and stops the build under `unsigned-char` is reported too, since it won't compile on ARM either. Under the other settings a failed build is only mentioned. The same goes for a build that failed because the disk or the memory was full.
+A file that compiles normally and stops the build under `unsigned-char` is reported too, since it won't compile on ARM either. Under the other settings a failed build is only mentioned. The same goes for a build that failed because the disk or the memory was full, because it ran into `--build-timeout`, or because the compiler crashed.
 
 Whatever kept a test from being checked is spelled out:
 
@@ -145,7 +149,7 @@ Whatever kept a test from being checked is spelled out:
 | applied to 20 of 64 source files | the same, for some files only |
 | same as normal | the normal build already behaves this way |
 | did not configure, did not build | comes with the first error |
-| not available | a compiler, LLD or a CPU feature is missing |
+| not available | a compiler, LLD or a CPU feature is missing, or GCC builds the project with `-flto`, which LLD can't link |
 
 Exit codes: `0` nothing found, `1` at least one difference, `2` the check could not run. With `--strict` the code is `3` if nothing was found but something went unchecked.
 
@@ -161,7 +165,7 @@ A difference is not always a bug in your program. The test itself may be too str
 runs-on: ubuntu-24.04  # or ubuntu-24.04-arm
 steps:
   - uses: actions/checkout@v5
-  - uses: Revengesuzuki/rsOtherBuild@v0.5.0
+  - uses: Revengesuzuki/rsOtherBuild@v0.6.0
     with:
       cmake-args: |
         -DMYLIB_TESTS=ON
@@ -181,9 +185,15 @@ The job fails if there is a finding, and the result appears in the job summary. 
 
 Tests that share files should not run at the same time, so the tool runs one test at a time unless you pass `--test-jobs`.
 
-How much it does see was tried on two lists of projects that had once fixed a mistake of this kind. Version 0.2.0 found 6 of 16 mistakes, version 0.3.0 found 5 of 16 others. It is good at the sign of `char`, with 8 of 9. It is poor at tests that compare floating point numbers too strictly, with 3 of 15: most of those pass with fused arithmetic too.
+## How often it is wrong
 
-[PLAN.md](PLAN.md) has the details of both trials and the measurements behind the choices made here.
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/images/art/measured-light.webp"><img align="right" width="110" src="docs/images/art/measured-dark.webp" alt=""></picture>
+
+What it misses was tried on two lists of projects that had once fixed a mistake of this kind. Version 0.2.0 found 6 of 16 mistakes, version 0.3.0 found 5 of 16 others. It is good at the sign of `char`, with 8 of 9. It is poor at tests that compare floating point numbers too strictly, with 3 of 15: most of those pass with fused arithmetic too.
+
+What it reports for no reason was tried on 12 projects picked by a fixed rule. Version 0.5.0 reported 21 differences in two of them. 20 were false and had one cause, a program that LLD could not link. Version 0.6.0 no longer counts such cases. The cause of the last one was not found.
+
+[PLAN.md](PLAN.md) has the details of these trials and the measurements behind the choices made here.
 
 ## License
 

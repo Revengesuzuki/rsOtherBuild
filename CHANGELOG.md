@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.6.0
+
+- A test that fails under a setting is no longer a finding if part of that build is missing, for example because the other compiler stopped at one file or `--build-timeout` was over. It is listed as "missing parts".
+- A test that was killed by the system is no longer a finding. That happens when `dirty-heap` makes a large block of memory real that the test never touched. It is listed as "killed".
+- The report says so when a build was stopped by `--build-timeout`. Before, it gave no reason.
+- A crash of the compiler is no longer a finding of `unsigned-char`.
+- `reverse-init` is not tried if GCC builds everything with `-flto`, because LLD can't link that.
+- PLAN.md has a trial on false findings: 12 projects, 21 findings, 20 of them false.
+- `--strict` gives exit code 3 if a test was listed and not counted.
+
 ## 0.5.0
 
 - `--drop-objects` deletes object files after each build, so a check needs less disk space.

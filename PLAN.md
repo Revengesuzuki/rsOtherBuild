@@ -30,6 +30,7 @@ The standard leaves four of these to the compiler: the sign of `char`, fused ari
 6. A file that compiles normally and stops the build under `unsigned-char` or `signed-char` is a finding. Under other settings a failed build is only mentioned.
 7. Flags that the user passes come after the flags of a setting, so they win.
 8. Anything that was not checked is never called passed.
+9. A test that fails where part of the setting's build is missing is listed and not counted. So is a test that ends with SIGKILL.
 
 The exit code is 1 when there is at least one finding.
 
@@ -287,6 +288,55 @@ A wrong statement in the report without a finding, such as "no difference" where
 
 Between 0 and 3 findings in all, none of them false. Most of these packages are also built for 64-bit ARM, where `char` is unsigned and arithmetic is fused, so most mistakes of that kind should be gone already.
 
+### Result
+
+12 of the 30 projects could be used, with 310 tests that pass twice.
+
+| Left out because | Projects |
+|---|---|
+| no test is registered with CTest, with the options or without | 12 |
+| it does not configure | 3 |
+| the normal build is too slow | 2 |
+| no test passes twice | 1 |
+
+In 10 projects there was no finding. The other two had 21:
+
+- 20 false ones in one project, all with `reverse-init` and all from one cause. The project uses `-flto`, and LLD can't link what GCC makes with it, so the program was never built. The tests are shell scripts that start this program. They ran, did not find it and failed three times out of three.
+- 1 with `other-compiler` whose cause stays unknown. A comparison of rounded numbers fails with Clang 18, 19 and 20 where AVX-512 is on, and passes with GCC. The address and undefined behaviour checkers say nothing, and the same steps written out by hand give the right result with Clang. The failure is real, but it was not settled whether the project or the compiler is to blame.
+
+The prediction said that nothing would be false, and it was wrong.
+
+No wrong statement turned up in the reports. That was only checked by reading them and by the number of files each setting had reached. Three settings were "same as normal" and rightly so: two projects build with `-march=native`, one defines `NDEBUG` itself.
+
+A run took between 7 seconds and 26 minutes, half of them less than 5, and in the middle 5.7 times as long as the normal build with its two test runs. The most disk space in use at once was between 2 MB and 1.2 GB. The machine had other work to do at the same time, so the times are only good for a rough idea.
+
+One option was written in capital letters and the script that switches options on missed it. That project was run again the way the rule says.
+
+### Other causes of the same kind
+
+After that, the ways in which a build or a test can go wrong without a fault in the code were tried on purpose with version 0.5.0.
+
+| What went wrong | Version 0.5.0 | Now |
+|---|---|---|
+| a program could not be built, a test that starts it fails | finding | listed, not counted |
+| `--build-timeout` stopped the build, a test misses a file | finding, and no reason given | listed, not counted, with the reason |
+| memory runs out because `dirty-heap` fills a block the test never touched | finding | listed as killed, not counted |
+| the disk is full while the tests run | not counted, because the repeats in the normal build fail too | the same |
+
+The memory case was a program that asks for 600 MB, run with a limit of 400 MB.
+
+### What changed because of it
+
+Each change started with a test that failed.
+
+- A failing test is not counted if part of that setting's build is missing. This also hides a right finding if another file of the project does not compile with the setting. It is still listed.
+- `reverse-init` is "not available" if GCC builds everything with `-flto`.
+- A test ended by SIGKILL is not counted.
+- When the normal build has errors too, the report names the first error that is new under the setting.
+
+Version 0.6.0 ran again on 10 of the 12 projects. The 20 false findings are gone, the one without an explanation is still there, and the other eight have none as before. This is not a blind result.
+
+
 ## ARM
 
 Compilers were asked, not only their manuals. On 64-bit ARM Linux with GCC 13 and Clang 18:
@@ -325,7 +375,7 @@ Two of the six settings of version 0.2.0 have no known way there and there is no
 - Files that fail to build in the normal build too are reported once, with that build, and not again under every setting.
 - `--drop-objects` is an option and not the default, because it helps less than expected and a test may want to build something. On 11 projects, checked with three settings each and measured about twice a second, the peak fell to 42%, 61%, 63%, 67%, 70%, 72%, 73%, 80%, 86%, 92% and 99%. The results were the same with and without it. The last build always needs its objects while it links, so the peak can't fall by more than what the finished trees hold.
 - A full disk was tried for real, on a 3 MB file system. Version 0.4.0 reported it as a file that does not compile with `unsigned-char`.
-- The rules are covered by tests, and each of 32 rules was broken on purpose to see a test fail. The two rules that came with version 0.4.0 were broken later, in 16 ways. The tests noticed 6. One way changes nothing, and for the other 9 there are tests now.
+- The rules are covered by tests, and each of 32 rules was broken on purpose to see a test fail. The two rules that came with version 0.4.0 were broken later, in 16 ways. The tests noticed 6. One way changes nothing, and for the other 9 there are tests now. The rules of version 0.6.0 were broken in 11 ways, and the tests missed one at first.
 - No server, no paid service, no telemetry.
 
 ## Schedule
