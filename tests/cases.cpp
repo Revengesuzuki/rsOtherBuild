@@ -15,7 +15,7 @@
 namespace fs = std::filesystem;
 using rsob::Json;
 
-static std::string g_program, g_project;
+static std::string g_program, g_project;  // g_project may point to a copy
 static fs::path g_dir;
 
 struct Got {
@@ -90,6 +90,9 @@ static const std::map<std::string, std::function<void()>> cases = {
         EXPECT(!g.json["complete"].boolean);
         EXPECT(g.text.find("Not everything was checked") != std::string::npos);
         EXPECT_EQ(check("pinned", {"--only", other_char, "--strict"}).code, 3);
+        // without optimisation nothing is fused, whatever else the project passes
+        g = check("not_optimised", {"--only", "fused-math"});
+        EXPECT_EQ(g.setting(other_math)["note"].string, arm ? "the normal build already does this" : "the project uses no optimisation");
     }},
     {"partly_applied", [] {
         Got g = check("pinned_half", only_char);
@@ -142,10 +145,14 @@ static const std::map<std::string, std::function<void()>> cases = {
         EXPECT_EQ(g.found(other_char), "assumes_signed.cpp:does not build");
         EXPECT(g.text.find("assumes_signed.cpp does not build with " + other_char) != std::string::npos);
         EXPECT(fs::exists(g_dir / "work" / other_char / "CTestTestfile.cmake"));
+        // a file that does not compile hides nothing else
+        g = check("nobuild_and_more", only_char);
+        EXPECT_EQ(g.found(other_char), "assumes_signed.cpp:does not build sign:fails");
         // another compiler has other warnings and other gaps, so there it is only mentioned
         Got c = check("needs_gcc", {"--only", "other-compiler"});
         EXPECT_EQ(c.code, 0);
         EXPECT_EQ(c.status("other-compiler"), "partly checked");
+        g = check("nobuild", only_char);
         EXPECT_EQ(g.setting(other_char)["tests_run"].number, 1.0);
         EXPECT(!g.setting(other_char)["built_fully"].boolean);
         EXPECT(g.text.find("does not build only here") != std::string::npos);
@@ -241,6 +248,63 @@ static const std::map<std::string, std::function<void()>> cases = {
         EXPECT_EQ(g.code, 2);
         EXPECT(g.text.find("does not configure") != std::string::npos);
     }},
+    {"nothing_linked", [] {
+        // LLD can't have changed anything where nothing is linked
+        for (const char* mode : {"--strict", "--fast"}) {
+            Got g = check("only_a_script", {"--only", "reverse-init", "--only", "stack-pattern", mode});
+            EXPECT_EQ(g.status("reverse-init"), "not applied");
+            EXPECT(g.setting("reverse-init")["note"].string.find("links no program") != std::string::npos);
+            EXPECT_EQ(g.status("stack-pattern"), "no difference");
+        }
+    }},
+    {"programs_in_source", [] {
+        // every build would overwrite the program of the last one, the normal one included
+        const std::string original = g_project;
+        const fs::path mine = g_dir / "project";
+        fs::copy(original, mine, fs::copy_options::recursive);
+        fs::create_directories(mine / "old-build");
+        std::ofstream(mine / "old-build/CMakeCache.txt") << "\n";
+        g_project = mine.string();
+        for (const std::vector<std::string>& options : {std::vector<std::string>{}, {"--fast"}}) {
+            Got g = check("into_source", options);
+            EXPECT_EQ(g.code, 1);
+            EXPECT_EQ(g.found(other_char), "sign:fails");
+            EXPECT_EQ(g.found("stack-pattern"), "");
+            EXPECT_EQ(g.found("no-asserts"), "work_in_assert:fails");
+            EXPECT_EQ(g.found(other_char, "not_counted"), "");
+            // the program of another build must not stand in for the one that did not build
+            EXPECT_EQ(g.found("other-compiler"), "");
+            EXPECT_EQ(g.setting("other-compiler")["tests_run"].number, 2.0);
+            EXPECT_EQ(g.setting("other-compiler")["error"].string.find("source/gcc_only.cpp") != std::string::npos, true);
+            EXPECT(g.text.find("each build has its own copy of that folder") != std::string::npos);
+            EXPECT(fs::exists(g_dir / "work" / other_char / "source/bin/sign"));
+            EXPECT(!fs::exists(g_dir / "work" / other_char / "source/old-build"));
+            EXPECT(!fs::exists(g_dir / "work/reverse-init"));
+        }
+        for (const char* mode : {"--strict", "--fast"})
+            EXPECT_EQ(check("into_source", {"--only", other_char, "--only", "stack-pattern", mode}, {"-DALREADY=ON"}).status(other_char), "same as normal");
+        // the folder can also come from the command line
+        EXPECT_EQ(check("pinned_half", only_char, {"-DCMAKE_RUNTIME_OUTPUT_DIRECTORY=" + (mine / "out").string()}).found(other_char), "sign:fails");
+        // seen from inside the project, the copies must not hold each other
+        fs::remove_all(g_dir / "work");
+        fs::path json = g_dir / "inside.json";
+        rsob::run({{g_program, ".", "--only", other_char, "--json", json.string(), "--", "-DCASE=into_source"}, {{"CXX", "g++"}, {"CC", "gcc"}}, mine, g_dir / "inside.txt", 0});
+        Got g;
+        g.json = Json::parse(rsob::read_file(json));
+        EXPECT_EQ(g.found(other_char), "sign:fails");
+        EXPECT(!fs::exists(mine / "rsotherbuild-work" / other_char / "source/rsotherbuild-work"));
+        g_project = original;
+        // and an ordinary project is not copied
+        EXPECT(!check("clean", only_char).json["source_copied"].boolean);
+    }},
+    {"tests_switched_off", [] {
+        // names the options that look like the reason
+        Got g = check("tests_off", only_char);
+        EXPECT_EQ(g.code, 2);
+        EXPECT(g.text.find("no tests in the normal build. This option is off: SAMPLE_TESTS. Try -- -DSAMPLE_TESTS=ON\n") != std::string::npos);
+        g = check("tests_off", only_char, {"-DSAMPLE_TESTS=ON"});
+        EXPECT_EQ(g.status(other_char), "no difference");
+    }},
     {"drop_objects", [] {
         auto objects = [] {
             size_t n = 0;
@@ -290,6 +354,15 @@ static const std::map<std::string, std::function<void()>> cases = {
         EXPECT_EQ(g.found("dirty-heap", "not_counted"), "killed_when_dirty:killed");
         EXPECT(!g.json["complete"].boolean);
     }},
+    {"library_not_found", [] {
+        // the program never started, so nothing in it can be wrong
+        Got g = check("library_not_found", {"--only", "other-compiler"});
+        EXPECT_EQ(g.code, 0);
+        EXPECT_EQ(g.found("other-compiler"), "");
+        EXPECT_EQ(g.found("other-compiler", "not_counted"), "ok:not started");
+        EXPECT(g.text.find("could not start, because a shared library was not found") != std::string::npos);
+        EXPECT(!g.json["complete"].boolean);
+    }},
     {"parts_missing", [] {
         // the test fails because a program is not there, which says nothing about the code
         for (const char* which : {"needs_helper", "needs_helper_and_more"}) {
@@ -301,11 +374,40 @@ static const std::map<std::string, std::function<void()>> cases = {
             EXPECT(!g.json["complete"].boolean);
         }
     }},
+    {"parts_missing_elsewhere", [] {
+        // the program of this test is whole, and the normal build passes it without the missing file too
+        Got g = check("gap_elsewhere", {"--only", "other-compiler", "--only", "no-asserts"});
+        EXPECT_EQ(g.code, 1);
+        EXPECT_EQ(g.found("other-compiler"), "order:fails");
+        EXPECT_EQ(g.found("other-compiler", "not_counted"), "");
+        EXPECT(g.setting("other-compiler")["findings"].array.at(0)["passes_with_the_same_gaps"].boolean);
+        EXPECT(g.text.find("passes without the files that are missing") != std::string::npos);
+        EXPECT(!g.json["complete"].boolean);
+        // the normal build is whole again afterwards
+        EXPECT(fs::exists(g_dir / "work/normal/gcc_only"));
+        EXPECT_EQ(g.found("no-asserts"), "work_in_assert:fails");
+        EXPECT(!g.setting("no-asserts")["findings"].array.at(0)["passes_with_the_same_gaps"].boolean);
+        EXPECT(!fs::exists(g_dir / "work/normal-set-aside"));
+    }},
+    {"parts_missing_leftovers", [] {
+        // passes in the copy of the normal build, but only because it closes the gap there
+        for (const char* objects : {"-DGAP_IN_OBJECTS=OFF", "-DGAP_IN_OBJECTS=ON"}) {
+            Got c = check("gap_closes", {"--only", "other-compiler"}, {objects});
+            EXPECT_EQ(c.found("other-compiler"), "");
+            EXPECT_EQ(c.found("other-compiler", "not_counted"), "builds:missing parts");
+        }
+        Got g = check("gap_with_leftovers", {"--only", "other-compiler", "--only", "no-asserts"});
+        EXPECT_EQ(g.found("other-compiler"), "");
+        EXPECT_EQ(g.found("other-compiler", "not_counted"), "reads:missing parts writes:missing parts");
+        // what the tests had left in the normal build is still there
+        EXPECT_EQ(rsob::read_file(g_dir / "work/normal/left.txt"), "done\n");
+        EXPECT_EQ(g.found("no-asserts"), "work_in_assert:fails");
+    }},
     {"build_timeout", [] {
         Got g = check("slow_build", {"--only", other_char, "--build-timeout", "8"});
         EXPECT_EQ(g.code, 0);
         EXPECT_EQ(g.found(other_char), "");
-        EXPECT_EQ(g.found(other_char, "not_counted"), "reads_data:missing parts");
+        EXPECT_EQ(g.found(other_char, "not_counted"), "reads_data:missing parts reads_half:missing parts");
         EXPECT_EQ(g.setting(other_char)["error"].string, "stopped after 8 s, the limit of --build-timeout");
         // the same words when it is the normal build that runs out of time
         g = check("slow_normal_build", {"--only", other_char, "--build-timeout", "8"});

@@ -96,7 +96,7 @@ static Reach reach(SettingId id, const std::string& before, const std::string& a
     // stands in for the compiler: on x86 v3 and native have FMA here, nothing else does.
     // GCC's rules, except that -ffast-math turns fusing back on as in Clang
     auto probe = [arch](const std::string&, const std::vector<std::string>& flags, bool c_language) -> std::optional<bool> {
-        bool cpu = arch == Arch::aarch64, fuse = true;
+        bool cpu = arch == Arch::aarch64, fuse = true, optimised = true;
         for (const auto& f : flags)
             if (c_language && f.rfind("-std=c", 0) == 0) fuse = false;
         for (const auto& f : flags) {
@@ -104,8 +104,9 @@ static Reach reach(SettingId id, const std::string& before, const std::string& a
             if (f.rfind("-ffp-contract=", 0) == 0) fuse = f == "-ffp-contract=fast";
             if (f == "-ffast-math") fuse = true;
             if (f == "-mbroken") return std::nullopt;
+            if (f[1] == 'O') optimised = f != "-O0";
         }
-        return cpu && fuse;
+        return cpu && fuse && optimised;
     };
     for (const Setting& s : all_settings(arch))
         if (s.id == id) return measure_reach(s, db(before, file), db(after, file), "/usr/bin/clang", "/usr/bin/clang++", probe);
@@ -132,6 +133,9 @@ static void reaches() {
     EXPECT_EQ(reach(S::contraction, "-march=native -std=c11", ours + "-march=native -std=c11", "/p/a.c").applied, 1);
     EXPECT_EQ(reach(S::contraction, "-O2", ours + "-O2 -mbroken").applied, 0);
     EXPECT_EQ(reach(S::contraction, "", ours + "-ffp-contract=off -O3").blocker, "-ffp-contract=off");
+    // the compiler only fuses when it optimises
+    EXPECT_EQ(reach(S::contraction, "-O0", ours + "-O0 -std=c++11").blocker, "-O0");
+    EXPECT_EQ(reach(S::contraction, "-O0", ours + "-O0 -ffp-contract=off").blocker, "-ffp-contract=off");
     // two flags that each switch it off, so taking one away changes nothing
     r = reach(S::contraction, "", ours + "-march=x86-64 -ffp-contract=off");
     EXPECT_EQ(r.blocker, "-ffp-contract=off");
