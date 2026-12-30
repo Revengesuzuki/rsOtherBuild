@@ -395,7 +395,11 @@ This was measured on eight projects from both lists. The "other compiler" was GC
 
 The other direction was tried on two more projects. One file was refused, and the script also made a few other programs end as soon as they start. 15 tests failed because of that, 7 of them scripts. All 15 were counted. With version 0.6.0 none of them would have been.
 
-One way to be wrong is left: a build step that fails but still leaves a finished file with the wrong content.
+One way to be wrong was left: a build step that fails but still leaves a finished file with the wrong content. It was tried on 27 December 2026 with version 0.7.0, on three such steps that go wrong with the other compiler. One stops half way through a file, one does the same and hides its failure, one spoils a program after it was linked. All three tests were counted, and all three findings were false.
+
+Version 0.8.0 treats such files like missing ones. These are the files that a failed step should have made, and every file of data that differs from the one in the normal build by more than the name of the build folder. All three tests are now listed and not counted. A test in the same project that goes wrong because of the setting is still counted, and so are 6 of 6 such tests in one of the projects above. The price: if a file of data differs because of the setting itself and a test fails because of that, it is not counted either where the build has gaps.
+
+What is still left is a step that spoils a program or a library and hides its failure. Programs always differ between two builds, so this can't be seen from outside.
 
 ### What else changed
 
@@ -428,6 +432,39 @@ Test options are switched on as in the trials above, and the reasons to leave a 
 ### Prediction
 
 About one in four projects can be used, the rest does not configure or has no test that passes. Points 2 and 3 hold everywhere. Version 0.7.0 finds the planted mistake in every test that starts a program of the project, and version 0.6.0 finds it nowhere. Between 0 and 4 findings without the plant, at most one of them false.
+
+### Result
+
+40 of the 69 projects were looked at before 10 had been checked with copies, with 143 tests that pass twice. Two more could be checked but got no copies. The rest was left out: 19 do not configure, 7 have no test that passes twice, 2 are too slow.
+
+1. **Findings:** one, and it is right. With `unsigned-char` a test fails, because the project keeps -1 as "missing" in a plain `char`. The test says so itself, it counts no missing values any more.
+2. **Source folder:** in none of the ten did anything change after the first normal build.
+3. **Own programs:** true for every program that CMake builds. In one project a Python script builds two modules with a compiler it picks itself, and `other-compiler` does not reach those. The number of tests that pass in the copies was compared with an ordinary build in place for nine projects, five of the seven without a passing test among them. It was the same every time.
+4. **Planted mistake:**
+
+| Project | Tests | 0.6.0 | 0.7.0 | 0.8.0 |
+|---|---|---|---|---|
+| 1 | 2 | 0 | 2 | 2 |
+| 2 | 1 | 0 | 1 | 1 |
+| 3 | 6 | 4 | 6 | 6 |
+| 4 | 11 | 0 | 0 | 11 |
+| 5 | 54 | 0 | 54 | 54 |
+| 6 | 19 | 0 | 14 | not run |
+| 7 | 2 | 0 | 2 | 2 |
+| 8 | 45 | not run | 36 | 45 |
+| 9 | 2 | 0 | 1 | 1 |
+| 10 | 1 | 0 | 1 | not run |
+
+In project 6 three of the five missing tests only use the Python modules, and the other two are scripts that go on when a program crashes. In project 9 the missing test builds the project anew with flags of its own. So version 0.7.0 missed the mistake for two reasons that are its own:
+
+- Project 4 overwrites `CMAKE_CXX_FLAGS` and chooses the build type `Debug` whatever it is asked for. The flags of four settings got lost, and the report said "not applied".
+- In project 8 some tests use up a file that another test makes, and name that test under `DEPENDS`. CTest does not run it along when a test is repeated alone. So nine tests failed in the normal build too and were called unsteady.
+
+Both are fixed in version 0.8.0, each after a test that failed. Its column is not a blind result. Without the plant, version 0.8.0 ran again on eight of the ten and reports the one right finding and nothing else.
+
+The plant had to be changed once. At first it also stopped small programs that CMake or a configure script runs to try out the compiler, so projects 5 and 8 could not be built with it. The numbers for these two are from the second plant.
+
+The prediction was right about the number of projects, about point 2 and about the findings. It was wrong about the plant in both directions. Version 0.7.0 did not find it everywhere, and version 0.6.0 did find it in four tests of project 3, whose programs are not in the source folder.
 
 ## ARM
 

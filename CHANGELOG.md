@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.0
+
+- A test that fails where part of the build is missing could still be a false finding: a failed build step had left a file behind that was there but not right. Such files now count as missing.
+- Settings also reach projects that overwrite `CMAKE_CXX_FLAGS` and choose their own build type. Before, four of the seven were "not applied" there.
+- When a test is repeated alone, the tests that it names under `DEPENDS` run along. Before, a test that uses up what another one makes was called unsteady.
+- PLAN.md has a trial on projects that put their programs into the source folder.
+
 ## 0.7.0
 
 - A test that fails where parts of the build are missing counts again if the missing parts are not the reason. The tool runs the suite in a copy of the normal build that lacks the same files. A test that passes there fails because of the setting.

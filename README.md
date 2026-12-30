@@ -55,8 +55,8 @@ It was tested with GCC 13, Clang 18.1, LLD 18 and CMake 3.28 and 3.31 on Ubuntu 
 Each [release](https://github.com/Revengesuzuki/rsOtherBuild/releases) has an archive for x86-64 and one for ARM. The program inside is a single file with no libraries to install:
 
 ```sh
-tar xzf rsotherbuild-0.7.0-linux-x86_64.tar.gz
-./rsotherbuild-0.7.0-linux-x86_64/bin/rsotherbuild path/to/project
+tar xzf rsotherbuild-0.8.0-linux-x86_64.tar.gz
+./rsotherbuild-0.8.0-linux-x86_64/bin/rsotherbuild path/to/project
 ```
 
 To build it yourself you need a C++20 compiler:
@@ -138,7 +138,7 @@ A test that finishes quickly and then runs into the time limit under a setting i
 - whose repeats disagree,
 - that the system killed, which happens when memory runs out,
 - that could not start because a shared library was not found,
-- that fails where part of the build is missing, because it may only miss a program or a file. To find out, the tool runs the suite in a copy of the normal build that lacks the same files. If the test still passes there, it does count.
+- that fails where part of the build is missing, because it may only miss a program or a file. To find out, the tool runs the suite in a copy of the normal build that lacks the same files, and also those that a failed step has left unfinished. If the test still passes there, it does count.
 
 A test can also be the wrong way round: it fails in the normal build and passes every time under a setting. The report names such a test and the setting, since that often points to the cause. It isn't counted as a finding, because the test fails without this tool too.
 
@@ -168,7 +168,7 @@ A difference is not always a bug in your program. The test itself may be too str
 runs-on: ubuntu-24.04  # or ubuntu-24.04-arm
 steps:
   - uses: actions/checkout@v5
-  - uses: Revengesuzuki/rsOtherBuild@v0.7.0
+  - uses: Revengesuzuki/rsOtherBuild@v0.8.0
     with:
       cmake-args: |
         -DMYLIB_TESTS=ON
@@ -195,6 +195,8 @@ Tests that share files should not run at the same time, so the tool runs one tes
 What it misses was tried on two lists of projects that had once fixed a mistake of this kind. Version 0.2.0 found 6 of 16 mistakes, version 0.3.0 found 5 of 16 others. It is good at the sign of `char`, with 8 of 9. It is poor at tests that compare floating point numbers too strictly, with 3 of 15: most of those pass with fused arithmetic too.
 
 What it reports for no reason was tried on projects picked by a fixed rule. In the first 12, version 0.5.0 reported 21 differences. 20 were false and had one cause, a program that LLD could not link. The cause of the last one was not found. In the next 13, version 0.6.0 reported two. One was a mistake with the sign of `char`, the other was false, because a program did not find its library. Neither of these two known causes is counted any more.
+
+Ten more projects put their programs into their source folder. Version 0.7.0 reported one difference there, again a mistake with the sign of `char`. A mistake planted in all ten was missed in two of them for reasons that version 0.8.0 fixes. PLAN.md has the details.
 
 [PLAN.md](PLAN.md) has the details of these trials and the measurements behind the choices made here.
 
