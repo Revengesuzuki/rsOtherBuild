@@ -466,6 +466,32 @@ The plant had to be changed once. At first it also stopped small programs that C
 
 The prediction was right about the number of projects, about point 2 and about the findings. It was wrong about the plant in both directions. Version 0.7.0 did not find it everywhere, and version 0.6.0 did find it in four tests of project 3, whose programs are not in the source folder.
 
+## Projects with flags of their own, with version 0.8.0
+
+Two changes of version 0.8.0 came from one project each: settings also reach a project that overwrites `CMAKE_CXX_FLAGS` and picks its own build type, and tests named under `DEPENDS` run along when a test is repeated. This trial asks whether they hold on projects that were not looked at while they were written. Rule, measure and prediction were written on 31 December 2026, before any of these projects was built.
+
+### Which projects
+
+They come from GitHub's code search, the first five pages each for a top `CMakeLists.txt` with `add_test` and one of these: `set_tests_properties` with `DEPENDS`, `set(CMAKE_CXX_FLAGS "-`, `set(CMAKE_BUILD_TYPE`. That gave 297 projects. A project is out if Ubuntu 24.04 has a source package of its name or one that names it as its home page, or if it puts its programs into its source folder. The trials above took their projects from there. Those of the very first trial can't all be ruled out, because its list is only partly preserved. Archives over 100 MB are out too, and the second of two projects with the same name.
+
+What the search found is then checked outside of comments. That leaves two lists:
+
+- **depends**, 25 projects: a test names another one under `DEPENDS`.
+- **own flags**, 68 other projects: `CMAKE_CXX_FLAGS` is set without its old value, or `CMAKE_BUILD_TYPE` is set whatever the user asked for.
+
+Each list is in the order of the SHA-256 of `rsOtherBuild 0.8.0 ` followed by owner and name, at the commit of that day. The SHA-256 of the lists are `2ba2edc60c6a0c6951ea7e76e29143579b1761e6822e2db96cb170aed7bb3f38` and `2c347b4af05121071979c691231ab8241be4ec60cfb724ecff4dec3d274a02a5`. Both are worked through until 6 projects each have been checked, or to the end. Test options and the reasons to leave a project out are the same as above.
+
+### What is measured
+
+1. All seven settings run, without `--fast`. Findings are traced to their cause and called right, false or unknown, as above.
+2. A mistake is planted, as in the last trial: every C and C++ file gets a start-up function that ends the program if `char` is unsigned. It comes in through a script in front of the compiler, since these projects throw flags away. Every test that starts a program of the project has to be reported under `unsigned-char`. Each one that is not is looked at by hand.
+3. The report must not say "no difference" for a setting that did not reach the code. The planted mistake shows this for `unsigned-char`. For the other settings the compiler commands are read.
+4. Nothing in the project's own source folder may change because of the tool. A project that writes there in an ordinary build too is noted.
+
+### Prediction
+
+About one in four projects can be used, so the first list may end before 6. There are between 0 and 4 findings, none of them false. The planted mistake is found in every test that starts a program, except in one or two projects that build something in a way of their own.
+
 ## ARM
 
 Compilers were asked, not only their manuals. On 64-bit ARM Linux with GCC 13 and Clang 18:
