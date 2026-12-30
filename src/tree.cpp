@@ -6,6 +6,7 @@
 #include <string_view>
 #include <stdexcept>
 
+#include "json.h"
 #include "process.h"
 #include "text.h"
 
@@ -33,6 +34,14 @@ std::vector<std::string> Tree::configure_command() const {
         std::string extra = config_flags.empty() ? "" : " " + join(config_flags, " ");
         c.push_back("-DCMAKE_C_FLAGS_" + type + "=" + c_opt + extra);
         c.push_back("-DCMAKE_CXX_FLAGS_" + type + "=" + cxx_opt + extra);
+        // the project may choose another build type than the one it is asked for
+        for (const std::string other : {"DEBUG", "RELEASE", "RELWITHDEBINFO", "MINSIZEREL"}) {
+            if (extra.empty() || other == type) continue;
+            for (const std::string language : {"C", "CXX"}) {
+                std::string variable = "CMAKE_" + language + "_FLAGS_" + other;
+                c.push_back("-D" + variable + "=" + cache(normal_dir, variable) + extra);
+            }
+        }
     }
     c.push_back("-DCMAKE_C_COMPILER=" + cc);
     c.push_back("-DCMAKE_CXX_COMPILER=" + cxx);
@@ -107,6 +116,8 @@ static bool is_object(const fs::path& file) {
     return false;
 }
 
+bool is_compiled(std::string_view content) { return content.substr(0, 4) == "\x7f" "ELF" || content.substr(0, 8) == "!<arch>\n"; }
+
 static bool not_source(const fs::path& folder, const fs::path& except) {
     std::error_code ec;
     return fs::equivalent(folder, except, ec) || fs::exists(folder / "CMakeCache.txt", ec);
@@ -125,8 +136,7 @@ std::vector<fs::path> written_since(const fs::path& folder, fs::file_time_type s
         if (!it->is_regular_file(ec) || it->last_write_time(ec) < start) continue;
         char head[8] = {};
         std::ifstream(it->path(), std::ios::binary).read(head, sizeof head);
-        std::string_view magic(head, sizeof head);
-        if (magic.substr(0, 4) == "\x7f" "ELF" || magic == "!<arch>\n") out.push_back(it->path().lexically_relative(folder));
+        if (is_compiled({head, sizeof head})) out.push_back(it->path().lexically_relative(folder));
     }
     std::sort(out.begin(), out.end());
     return out;
@@ -157,6 +167,16 @@ void Tree::drop_objects() const {
     for (const auto& f : found) fs::remove(f, ec);
 }
 
+std::vector<fs::path> Tree::failed_outputs() const {
+    std::vector<fs::path> out;
+    for (const auto& line : split_lines(read_file(log("build")))) {
+        if (line.rfind("FAILED: ", 0) != 0) continue;
+        for (const auto& word : shell_split(line.substr(8)))
+            if (word[0] != '[') out.push_back((dir / word).lexically_normal().lexically_relative(root));
+    }
+    return out;
+}
+
 bool Tree::has_objects() const {
     for (const auto& e : fs::recursive_directory_iterator(root))
         if (is_object(e.path().lexically_relative(root))) return true;
@@ -174,8 +194,41 @@ std::set<fs::path> Tree::files() const {
 
 std::vector<std::string> Tree::test_command(double timeout, int test_jobs, const std::string& test) const {
     std::vector<std::string> c = {"ctest", "--test-dir", (tests.empty() ? dir : dir / tests).string(), "-j", std::to_string(test_jobs), "--timeout", std::to_string(static_cast<int>(timeout))};
-    if (!test.empty()) { c.push_back("-R"); c.push_back("^" + cmake_regex_escape(test) + "$"); }
+    if (test.empty()) return c;
+    std::string pattern = cmake_regex_escape(test);
+    if (auto it = needs.find(test); it != needs.end()) {
+        std::vector<std::string> names;
+        for (const auto& n : it->second) names.push_back(cmake_regex_escape(n));
+        pattern = "(" + join(names, "|") + "|" + pattern + ")";
+    }
+    c.push_back("-R");
+    c.push_back("^" + pattern + "$");
     return c;
+}
+
+void Tree::read_needs() {
+    needs.clear();
+    std::map<std::string, std::vector<std::string>> direct;
+    try {
+        Json all = Json::parse(capture({"ctest", "--test-dir", (tests.empty() ? dir : dir / tests).string(), "--show-only=json-v1"}));
+        for (const Json& t : all["tests"].array)
+            for (const Json& p : t["properties"].array)
+                if (p["name"].string == "DEPENDS")
+                    for (const Json& d : p["value"].array) direct[t["name"].string].push_back(d.string);
+    } catch (const std::runtime_error&) {
+        return;
+    }
+    for (const auto& [test, first] : direct) {
+        std::set<std::string> found;
+        auto open = first;
+        while (!open.empty()) {
+            std::string n = open.back();
+            open.pop_back();
+            if (n == test || !found.insert(n).second) continue;
+            if (auto it = direct.find(n); it != direct.end()) open.insert(open.end(), it->second.begin(), it->second.end());
+        }
+        if (!found.empty()) needs[test] = std::move(found);
+    }
 }
 
 std::optional<std::vector<TestResult>> Tree::run_tests(const Env& env, double timeout, int test_jobs, const std::string& test) const {

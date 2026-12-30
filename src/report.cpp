@@ -106,7 +106,7 @@ std::string change(const SettingResult& s) {
 }
 
 std::string finding_detail(const Finding& f, const std::string& setting) {
-    if (f.kind == Kind::no_build) return "normal build: compiles\n" + setting + ": a compiler error";
+    if (f.kind == Kind::no_build) return "normal build: no error\n" + setting + ": an error";
     std::string n = std::to_string(f.repeats);
     return "normal build: passed " + std::to_string(f.normal_passed) + " of " + n + ", up to " + seconds(f.normal_seconds) + (f.passes_with_gaps ? ". It also passes without the files that are missing in the other build" : "") + "\n" + setting + ": " +
            (f.kind == Kind::hang || f.kind == Kind::too_slow ? "stopped after " + seconds(f.changed_seconds) + ", " : "failed ") + std::to_string(f.changed_failed) + " of " + n +

@@ -1,8 +1,10 @@
 #pragma once
 #include <filesystem>
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "junit.h"
@@ -28,6 +30,7 @@ struct Tree {
     double build_timeout = 0;
     bool keep_objects = true;
     using Env = std::vector<std::pair<std::string, std::string>>;
+    std::map<std::string, std::set<std::string>> needs;  // for a test, the ones it depends on, and theirs
     std::string launcher;  // ccache, or empty
     Env build_env;
 
@@ -48,8 +51,13 @@ struct Tree {
     void drop_objects() const;
 
     bool has_objects() const;
+    // What the steps that went wrong should have made, relative to `root`. Only Ninja's log says so;
+    // with Make, CMake lets such files be deleted.
+    std::vector<std::filesystem::path> failed_outputs() const;
 
-    // Runs the whole suite, or only `test`. Empty when ctest left no readable result.
+    // Fills in `needs`. CTest runs a fixture along with a single test, but not what its DEPENDS names.
+    void read_needs();
+    // Runs the whole suite, or only `test` and what it depends on. Empty when ctest left no readable result.
     std::optional<std::vector<TestResult>> run_tests(const Env& env, double timeout, int test_jobs, const std::string& test = {}) const;
     std::vector<std::string> test_command(double timeout, int test_jobs, const std::string& test) const;
 
@@ -62,6 +70,8 @@ struct Tree {
     static std::string cache(const std::filesystem::path& build_dir, const std::string& variable);
 };
 
+// True if a file with this content is a program or a library.
+bool is_compiled(std::string_view content);
 // Programs and libraries in `folder` that are not older than `start`. Leaves out the folder `except`
 // and every other build folder.
 std::vector<std::filesystem::path> written_since(const std::filesystem::path& folder, std::filesystem::file_time_type start, const std::filesystem::path& except);

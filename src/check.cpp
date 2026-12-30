@@ -272,6 +272,7 @@ private:
         }
         made_ = base_.made();
         normal_incomplete_ = r.normal_incomplete;
+        base_.read_needs();
         auto one = base_.run_tests({}, o_.test_timeout, o_.test_jobs);
         auto two = base_.run_tests({}, o_.test_timeout, o_.test_jobs);
         if (one && two) r.baseline = split_baseline(*one, *two);
@@ -309,6 +310,9 @@ private:
             original.root = whole;
             copy.name = "normal-with-gaps";
             auto all = original.files(), here = t.files();
+            // A step that went wrong can leave a file behind that is there but not right.
+            for (const auto& f : t.failed_outputs()) here.erase(f);
+            std::erase_if(here, [&](const fs::path& f) { return all.count(f) > 0 && other_content(f, whole, t.root); });
             for (const auto& e : fs::recursive_directory_iterator(whole))
                 if (e.is_directory() && !e.is_symlink()) fs::create_directories(copy.root / e.path().lexically_relative(whole));
             for (const auto& f : all) {
@@ -339,6 +343,20 @@ private:
         fs::remove_all(base_.root);
         fs::rename(whole, base_.root);
         return out;
+    }
+
+    // True for a file of data that a build step made differently. Programs, libraries and CMake's own
+    // files always differ, and so does the name of the build folder.
+    bool other_content(const fs::path& file, const fs::path& normal, const fs::path& changed) const {
+        static const std::set<std::string> cmake = {"CMakeCache.txt", "DartConfiguration.tcl", "Makefile", "build.ninja", "cmake_install.cmake", "compile_commands.json"};
+        std::string name = file.filename().string();
+        if (cmake.count(name) > 0 || name.rfind(".ninja_", 0) == 0) return false;
+        for (const auto& part : file)
+            if (part == "CMakeFiles" || part == "Testing") return false;
+        if (!fs::is_regular_file(fs::symlink_status(normal / file)) || !fs::is_regular_file(fs::symlink_status(changed / file))) return false;
+        std::string a = read_file(normal / file), b = read_file(changed / file);
+        if (a == b || (is_compiled(a) && is_compiled(b))) return false;
+        return a != with_other_folder(b, changed.string(), base_.root.string());
     }
 
     // Three runs of one test, alone.
