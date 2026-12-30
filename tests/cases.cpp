@@ -106,12 +106,20 @@ static const std::map<std::string, std::function<void()>> cases = {
         // CMAKE_CXX_FLAGS is overwritten, the per-configuration variable still works
         EXPECT_EQ(check("overwritten", only_char).found(other_char), "sign:fails");
         EXPECT_EQ(check("overwritten", only_char, {"-DCMAKE_BUILD_TYPE=Debug"}).found(other_char), "sign:fails");
+        EXPECT_EQ(check("overwritten_debug", only_char).found(other_char), "sign:fails");
         EXPECT_EQ(check("overwritten_all", only_char).status(other_char), "not applied");
     }},
     {"same_as_normal", [] {
         Got g = check("already", only_char);
         EXPECT_EQ(g.code, 0);
         EXPECT_EQ(g.status(other_char), "same as normal");
+    }},
+    {"chain", [] {
+        // the repeats have to run the tests that this one depends on
+        Got g = check("chain", only_char);
+        EXPECT_EQ(g.found(other_char), "uses:fails");
+        EXPECT_EQ(g.found(other_char, "not_counted"), "");
+        EXPECT(g.text.find("-R '^(makes|passes_on|uses)$'") != std::string::npos);
     }},
     {"hang", [] {
         Got g = check("hang", {"--only", other_char, "--test-timeout", "3"});
@@ -388,6 +396,11 @@ static const std::map<std::string, std::function<void()>> cases = {
         EXPECT_EQ(g.found("no-asserts"), "work_in_assert:fails");
         EXPECT(!g.setting("no-asserts")["findings"].array.at(0)["passes_with_the_same_gaps"].boolean);
         EXPECT(!fs::exists(g_dir / "work/normal-set-aside"));
+    }},
+    {"parts_missing_wrong_content", [] {
+        Got g = check("gap_wrong_content", {"--only", "other-compiler"});
+        EXPECT_EQ(g.found("other-compiler"), "order:fails order_and_file:fails");
+        EXPECT_EQ(g.found("other-compiler", "not_counted"), "ok:missing parts reads_hidden:missing parts reads_stopped:missing parts");
     }},
     {"parts_missing_leftovers", [] {
         // passes in the copy of the normal build, but only because it closes the gap there
