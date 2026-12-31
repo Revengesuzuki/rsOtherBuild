@@ -47,4 +47,5 @@ jobs:
           only: dirty-heap
           options: --json=other.json
       - name: The first one had to fail, and its report has to be still there
-        run: test "${{ steps.planted.outcome }}" = failure && test "${{ steps.planted.outputs.findings }}" -ge 6 && grep -q '"source_files": \[\["work_in_assert.cpp"\]\]' "${{ steps.planted.outputs.report }}"
+        run: |
+          test "${{ steps.planted.outcome }}" = failure && test "${{ steps.planted.outputs.findings }}" -ge 6 && grep -q '"source_files": \[\["work_in_assert.cpp"\]\]' "${{ steps.planted.outputs.report }}"
