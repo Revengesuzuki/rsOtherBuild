@@ -2,6 +2,7 @@
 #include <signal.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -234,12 +235,102 @@ static const std::map<std::string, std::function<void()>> cases = {
         EXPECT(note(g).find("--search-time") != std::string::npos);
         EXPECT_EQ(check("hang", {"--only", other_char, "--test-timeout", "3"}).setting(other_char)["findings"].array.at(0)["source_files"].array.size(), 1u);
     }},
+    {"other_machine", [] {
+        const std::string name = "other-machine";
+        for (const std::vector<std::string>& options : {std::vector<std::string>{"--only", name, "--only", other_char}, {"--only", name}, {"--only", name, "--cxx", "clang++"}, {"--only", name, "--drop-objects", "--ccache"}, {"--fast", "--only", name, "--only", "stack-pattern", "--only", other_char}}) {
+            if (options.back() == "--ccache" && rsob::find_program("ccache").empty()) continue;
+            Got g = check("machine", options);
+            EXPECT_EQ(g.found(name), "converts:fails sign:fails");
+            const Json& s = g.setting(name);
+            EXPECT_EQ(s["tests_run"].number, 3.0);
+            EXPECT_EQ(s["files_applied"].number, 3.0);
+            const Json& converts = s["findings"].array.at(0);
+            const Json& sign = s["findings"].array.at(1);
+            EXPECT_EQ(converts["emulator_passed"].number, 3.0);
+            EXPECT(converts["source_files_note"].string.find("two kinds of machine") != std::string::npos);
+            // what the other settings say about the same test
+            EXPECT_EQ(converts["also_with"].array.size(), 0u);
+            const bool both = options.size() != 2 && options.back() == other_char;
+            EXPECT_EQ(sign["also_with"].array.size(), both ? 1u : 0u);
+            if (both) EXPECT(g.text.find("it fails with " + other_char + " too") != std::string::npos);
+            EXPECT(g.text.find("under QEMU on this kind of machine: passed 3 of 3") != std::string::npos);
+            EXPECT(g.text.find(" is ") == std::string::npos || g.text.find("not counted") == std::string::npos);
+            // the command in the report works
+            std::vector<std::string> command;
+            for (const Json& word : converts["command"].array) command.push_back(word.string);
+            EXPECT(!rsob::run({command, {}, {}, g_dir / "again.txt", 60}).ok());
+            EXPECT(rsob::read_file(g_dir / "again.txt").find("0% tests passed, 1 tests failed out of 1") != std::string::npos);
+            command.at(static_cast<size_t>(std::find(command.begin(), command.end(), "-R") - command.begin()) + 1) = "^ok$";
+            EXPECT(rsob::run({command, {}, {}, {}, 60}).ok());
+            EXPECT(!fs::exists(g_dir / "work/other-machine-control"));
+        }
+        EXPECT_EQ(check("clean", {"--only", name}, {"-G", "Unix Makefiles"}).status(name), "no difference");
+        EXPECT(!fs::exists(g_dir / "work/other-machine"));
+    }},
+    {"other_machine_hang", [] {
+        EXPECT_EQ(check("machine_waits", {"--only", "other-machine", "--test-timeout", "1"}).found("other-machine"), "converts:fails sign:fails waits:hangs");
+    }},
+    {"other_machine_emulator", [] {
+        // what fails in the emulator for this kind of machine as well is not the machine's fault
+        Got g = check("machine_emulator", {"--only", "other-machine"});
+        EXPECT_EQ(g.found("other-machine"), "converts:fails sign:fails");
+        // The C++ library that comes with a cross compiler may be linked in another way than the one of a real machine. Then this test
+        // fails, and otherwise it passes.
+        std::string left_out = g.found("other-machine", "not_counted");
+        if (const std::string its = "polymorphic:built with a sanitizer "; left_out.find(its) != std::string::npos) left_out.erase(left_out.find(its), its.size());
+        EXPECT_EQ(left_out, "by_hand:beyond the emulator cross:beyond the emulator traced:beyond the emulator traced_by_shell:beyond the emulator");
+        EXPECT(!g.json["complete"].boolean);
+    }},
+    {"other_machine_starts", [] {
+        // Whether a program for the other machine can start another one depends on the system
+        Got g = check("machine_starts", {"--only", "other-machine"});
+        EXPECT_EQ(g.found("other-machine"), "converts:fails sign:fails");
+        if (rsob::read_file("/proc/sys/fs/binfmt_misc/" + std::string(arm ? "qemu-x86_64" : "qemu-aarch64")).empty()) {
+            EXPECT_EQ(g.found("other-machine", "not_counted"), "starts_traced:beyond the emulator by_shell:not emulated starts:not emulated starts_quietly:not emulated");
+            EXPECT(g.text.find("binfmt_misc") != std::string::npos);
+        } else {
+            EXPECT_EQ(g.found("other-machine", "not_counted"), "starts_traced:beyond the emulator");
+        }
+    }},
+    {"other_machine_parts", [] {
+        Got g = check("machine_parts", {"--only", "other-machine"});
+        EXPECT_EQ(g.found("other-machine"), "converts:fails sign:fails");
+        EXPECT(g.setting("other-machine")["error"].string != "");
+        EXPECT_EQ(g.found("other-machine", "not_counted"), "native_only:missing parts starts_native:missing parts uses_finished:missing parts");
+        EXPECT(!g.json["complete"].boolean);
+        // tests that the project leaves out when it is built for another machine
+        g = check("machine_untested", {"--only", "other-machine"});
+        EXPECT_EQ(g.found("other-machine"), "");
+        EXPECT(g.text.find("2 of 3 did not run") != std::string::npos);
+        g = check("machine_pinned", {"--only", "other-machine"});
+        EXPECT_EQ(g.status("other-machine"), "not applied");
+    }},
+    {"other_machine_missing", [] {
+        // a PATH without the cross compiler, and one without QEMU
+        const fs::path bin = g_dir / "bin";
+        const std::string path = std::getenv("PATH");
+        for (const char* gone : {"-linux-gnu-", "qemu-"}) {
+            fs::remove_all(bin);
+            fs::create_directories(bin);
+            for (const char* folder : {"/usr/local/bin", "/usr/bin", "/bin"}) {
+                std::error_code ec;
+                for (const auto& e : fs::directory_iterator(folder, ec))
+                    if (e.path().filename().string().find(gone) == std::string::npos) fs::create_symlink(e.path(), bin / e.path().filename(), ec);
+            }
+            setenv("PATH", bin.c_str(), 1);
+            Got g = check("clean", {"--only", "other-machine"});
+            setenv("PATH", path.c_str(), 1);
+            EXPECT_EQ(g.code, 0);
+            EXPECT_EQ(g.status("other-machine"), "not available");
+            EXPECT(g.setting("other-machine")["note"].string.find("On Ubuntu") != std::string::npos);
+        }
+    }},
     {"clean", [] {
         Got g = check("clean", {"--strict"});
         EXPECT_EQ(g.code, 0);
         EXPECT(g.json["complete"].boolean);
         for (const Json& s : g.json["settings"].array) EXPECT_EQ(s["status"].string, "no difference");
-        EXPECT_EQ(g.json["settings"].array.size(), 8u);
+        EXPECT_EQ(g.json["settings"].array.size(), 9u);
         EXPECT(!fs::exists(g_dir / "work" / "normal"));
     }},
     {"build_folder_in_source", [] {
