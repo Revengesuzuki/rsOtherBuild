@@ -43,7 +43,7 @@ Linux with glibc, on x86-64 and on 64-bit ARM. It does not build on Windows or m
 You need CMake 3.21 or newer, and GCC or Clang for your project. Two settings need more: `other-compiler` wants both GCC and Clang, and `reverse-init` wants LLD. Without them those two are listed as not available and the rest still runs. On Ubuntu this installs everything:
 
 ```sh
-sudo apt install cmake g++ clang lld
+sudo apt install cmake ninja-build g++ clang lld
 ```
 
 It was tested with GCC 13, Clang 18.1, LLD 18 and CMake 3.28 and 3.31 on Ubuntu 24.04. On ARM the full test suite passes on a GitHub runner, and three real projects were checked under emulation.
@@ -75,6 +75,8 @@ Arguments for your project's own CMake go after `--`:
 rsotherbuild path/to/project -- -DMYLIB_TESTS=ON
 ```
 
+`-B`, `-S` and a folder on its own are refused there, because the tool builds in its own work folder.
+
 Some projects keep their tests out of a plain build. If the tool says that test programs were not built, name the target that builds them:
 
 ```sh
@@ -89,7 +91,7 @@ Builds go to `rsotherbuild-work` in the current folder. Trees with nothing to lo
 
 Checking a project runs its CMake files and its tests several times, with your rights. So only check projects that you would build yourself. The work folder has to be new, empty or from an earlier run, and must not contain the project.
 
-The tool does not write to your source folder, though your own CMake files and tests might. Some projects put their programs there, in a folder such as `bin`. Every build would then overwrite the programs of the last one, so each build gets its own copy of the source folder, without build folders that lie in it. The same is tried when no test passes at first: some tests look for their files in `..` and only pass if the build folder lies in the source folder. The builds are then done inside the copies.
+The tool does not write to your source folder, though your own CMake files and tests might. Some projects put their programs there, in a folder such as `bin`. Every build would then overwrite the programs of the last one, so each build gets its own copy of the source folder, without build folders that lie in it. The tool notices this before the first build, so programs that are already there stay as they are. If a custom command writes into the source folder, only Ninja tells it beforehand. The same is tried when no test passes at first: some tests look for their files in `..` and only pass if the build folder lies in the source folder. The builds are then done inside the copies.
 
 `rsotherbuild --help` lists the other options, among them `--only`, `--skip`, `--json` and `--test-timeout`.
 
@@ -184,6 +186,7 @@ The job fails if there is a finding, and the result appears in the job summary. 
 
 - Code your tests don't run.
 - Libraries that are already compiled. Only code built by your CMake project changes. If such a library passes `char` values back and forth, `unsigned-char` can break a test that is fine on a real ARM system.
+- Programs that your project puts into a folder outside of both its source and its build folder. Every build overwrites them there, so a test that differs is listed as unsteady.
 - Fortran and other languages. Only C and C++ files get the flags.
 - Flags inside the source, such as `#pragma` lines and function attributes.
 - Which of the many differences between GCC and Clang made a test fail.

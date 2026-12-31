@@ -53,8 +53,8 @@ runs:
         for s in $SKIP; do args+=(--skip "$s"); done
         while IFS= read -r line; do [ -n "$line" ] && args+=("$line"); done <<< "$OPTIONS"
         while IFS= read -r line; do [ -n "$line" ] && cmake_args+=("$line"); done <<< "$CMAKE_ARGS"
-        report="$RUNNER_TEMP/rsotherbuild.json"
-        rm -f "$report"
+        # a name of its own, so that a second use of the action in the same job leaves this report alone
+        report=$(mktemp -u "$RUNNER_TEMP/rsotherbuild-XXXXXX.json")
         code=0
         "$RUNNER_TEMP/rsotherbuild/rsotherbuild" "$SOURCE" --work "$RUNNER_TEMP/rsotherbuild-work" --json "$report" --markdown "$GITHUB_STEP_SUMMARY" "${args[@]}" -- "${cmake_args[@]}" || code=$?
         echo "report=$report" >> "$GITHUB_OUTPUT"

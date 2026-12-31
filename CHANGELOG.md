@@ -1,5 +1,20 @@
 # Changelog
 
+## Next version (not released yet)
+
+- `-B`, `-S` and a folder among the arguments for CMake are refused. Before, `-- -B build` or `-- build` made the tool configure and build in that folder, which could be one of yours.
+- Programs that you have built into the source folder yourself are no longer replaced by those of the normal build. Projects that put programs there are now noticed before the first build and not after it.
+- More links of a project are followed properly where each build has its own copy: links that go out of the project and back in, links over a second name of its folder, and a link named `build` that leads nowhere yet. Before, builds could write to the place behind such a link, or a file was not found.
+- A project folder among the arguments for CMake is replaced by the copy if it stands at the end, and no longer inside another path that contains the same names.
+- The normal build is put back after a test has left a folder in it that is read-only. Before, the run ended there.
+- A run under `nohup` goes on when the terminal closes.
+- If the parent process ignores its children, as some services do, failed builds are noticed.
+- A project named as `link/../project` is found where the shell finds it.
+- `-- -G "Unix Makefiles"` works, `-D NAME=value` with a space counts like `-DNAME=value`, and other generators are refused.
+- Finished libraries that lie in the source folder are not counted under `reverse-init`.
+- If a project can't be copied, the message names the file or folder.
+- The action gives each report a file of its own. Before, a second use in the same job overwrote the first report.
+
 ## 0.8.1
 
 - A second run in a work folder that is in use stops at once. Before, it deleted the builds of the first one.

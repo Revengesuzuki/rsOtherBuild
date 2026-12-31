@@ -555,6 +555,27 @@ The parts that read XML, JSON, compile commands and logs ran on 7.3 million rand
 
 A round only counts if it finds nothing, so this one does not count.
 
+The second round was on the same day, with version 0.8.1. It read all of the source again and looked for every way in which the tool can change a file of the user's. It does not count either. These could change files outside of the work folder:
+
+- `-B`, `-S` or a folder among the arguments for CMake made the tool build in that folder.
+- The normal build replaced programs that the user had built into the source folder.
+- A link in the project that uses a second name of the project's folder still led out of the copies.
+
+And these gave a wrong result or stopped the run:
+
+- links that leave the project and come back, or whose project is itself named over a link
+- a link named `build` that leads nowhere
+- the project's name inside another path among the arguments, and `link/..` in the path of the project
+- a read-only folder left behind by a test, if part of the build was missing
+- `nohup`, and a parent process that ignores its children
+- `-G "Unix Makefiles"`
+- finished libraries in the source folder, under `reverse-init`
+- the report of the action, if it is used twice in a job
+
+The test suite has 7 new cases for these. It passes as an ordinary user with Ninja and with Make, and with the address and undefined behaviour checkers. Four projects from GitHub were checked with the changed program, and it changed nothing in their folders. The CMake file of one of them renames a header of its own there.
+
+Two ways remain in which a run can change the source folder, and the README names both: the project's own CMake files and tests, and with Make a custom command that writes there.
+
 ## ARM
 
 Compilers were asked, not only their manuals. On 64-bit ARM Linux with GCC 13 and Clang 18:
