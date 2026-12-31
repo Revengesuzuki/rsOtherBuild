@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <iostream>
 #include <map>
 #include <stdexcept>
 #include <thread>
@@ -123,6 +124,33 @@ static const std::map<std::string, std::function<void()>> cases = {
         EXPECT_EQ(named(g, other_math)["fused"], "fused.cpp");
         EXPECT_EQ(named(g, "other-compiler")["order"], "order.cpp");
         EXPECT_EQ(named(g, "no-asserts")["work_in_assert"], "work_in_assert.cpp");
+    }},
+    {"modules", [] {
+        // the interface of a module is made along with its object file, and the other files are compiled against it
+        const std::string cxx = std::string(rsob::find_program("g++-14").empty() ? "clang++" : "g++-14");
+        for (const std::string& compiler : {std::string("clang++"), cxx}) {
+            Got g = check("modules", {"--only", "stack-pattern", "--cxx", compiler}, {"-G", "Ninja"});
+            if (g.code == 2 && g.text.find("does not configure") != std::string::npos) {
+                std::cout << compiler << " and CMake can't build modules here\n";
+                continue;
+            }
+            EXPECT_EQ(g.found("stack-pattern"), "left:fails");
+            const Json& f = g.setting("stack-pattern")["findings"].array.at(0);
+            EXPECT_EQ(f["source_files_note"].string, "");
+            EXPECT_EQ(f["source_files"].array.size(), 1u);
+            if (!f["source_files"].array.empty()) EXPECT_EQ(f["source_files"].array[0].array.at(0).string, "modules/reads.cppm");
+        }
+    }},
+    {"behind_precompiled", [] {
+        // Clang refuses a precompiled header that was made with other flags
+        for (const char* compiler : {"g++", "clang++"}) {
+            if (rsob::find_program(compiler).empty()) continue;
+            Got g = check("left_on_the_stack_precompiled", {"--only", "stack-pattern", "--cxx", compiler});
+            const Json& f = g.setting("stack-pattern")["findings"].array.at(0);
+            EXPECT_EQ(f["source_files_note"].string, "");
+            EXPECT_EQ(f["source_files"].array.size(), 1u);
+            if (!f["source_files"].array.empty()) EXPECT_EQ(f["source_files"].array[0].array.at(0).string, "behind/reads.cpp");
+        }
     }},
     {"behind_not_searched", [] {
         auto note = [](const Got& g) { return g.setting(other_char)["findings"].array.at(0)["source_files_note"].string; };
