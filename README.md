@@ -26,7 +26,7 @@ Normal build with g++ (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0: 2 tests pass twic
 read_settings hangs with unsigned-char
   normal build: passed 3 of 3, up to 0.0 s
   unsigned-char: stopped after 30 s, 3 of 3
-  run it again: ctest --test-dir /tmp/t/rsotherbuild-work/unsigned-char -j 1 --timeout 30 -R '^read_settings$' --output-on-failure
+  run it again: ctest --test-dir /tmp/t/rsotherbuild-work/unsigned-char/build -j 1 --timeout 30 -R '^read_settings$' --output-on-failure
   what was changed: compiler flags -funsigned-char
 
 1 difference found.
@@ -55,8 +55,8 @@ It was tested with GCC 13, Clang 18.1, LLD 18 and CMake 3.28 and 3.31 on Ubuntu 
 Each [release](https://github.com/Revengesuzuki/rsOtherBuild/releases) has an archive for x86-64 and one for ARM. The program inside is a single file with no libraries to install:
 
 ```sh
-tar xzf rsotherbuild-0.8.2-linux-x86_64.tar.gz
-./rsotherbuild-0.8.2-linux-x86_64/bin/rsotherbuild path/to/project
+tar xzf rsotherbuild-0.9.0-linux-x86_64.tar.gz
+./rsotherbuild-0.9.0-linux-x86_64/bin/rsotherbuild path/to/project
 ```
 
 To build it yourself you need a C++20 compiler:
@@ -87,11 +87,23 @@ If the tool finds no tests at all, it names the options of the project that have
 
 Tests have to be registered with CTest. If a project calls `enable_testing()` only in one subfolder, the tool finds that folder by itself. With several such folders it stops and says so.
 
-Builds go to `rsotherbuild-work` in the current folder. Trees with nothing to look at are deleted at the end. Until then each one needs as much space as a normal build. `--drop-objects` deletes the object files after each build, before the tests run. On 11 projects the most space in use at once fell to between 42% and 99%, with 72% in the middle. A test that starts a build of its own then has to compile everything again.
+Builds go to `rsotherbuild-work` in the current folder. Trees with nothing to look at are deleted at the end. Until then each one needs as much space as a normal build and a copy of your source folder. `--drop-objects` deletes the object files after each build, before the tests run. On 11 projects the most space in use at once, not counting the copies, fell to between 42% and 99%, with 72% in the middle. A test that starts a build of its own then has to compile everything again.
 
-Checking a project runs its CMake files and its tests several times, with your rights. So only check projects that you would build yourself. The work folder has to be new, empty or from an earlier run, and must not contain the project. Its path can't have a semicolon in it.
+The work folder has to be new, empty or from an earlier run, and must not contain the project. Its path can't have a semicolon or a backslash in it.
 
-The tool does not write to your source folder, though your own CMake files and tests might. Some projects put their programs there, in a folder such as `bin`. Every build would then overwrite the programs of the last one, so each build gets its own copy of the source folder, without build folders that lie in it. The tool notices this before the first build, so programs that are already there stay as they are. If a custom command writes into the source folder, only Ninja tells it beforehand. The same is tried when no test passes at first: some tests look for their files in `..` and only pass if the build folder lies in the source folder. The builds are then done inside the copies.
+### What it does to your files
+
+**Checking a project runs its code.** The CMake files, build steps and tests of the project run several times, with your rights and without a sandbox. They can do whatever they do when you build the project yourself, and that includes downloads. So only check projects that you would build yourself.
+
+The tool itself writes to the work folder, to the files you name with `--json` and `--markdown`, and to temporary files in `/tmp` that it deletes again. It makes no network connections. With `--ccache`, ccache writes to its own cache as usual.
+
+Each build has its own copy of your source folder, without build folders that lie in it. Whatever the project writes to its source folder lands in the copy, and your folder stays as it is.
+
+- Some projects need something from outside of their folder, for example `../common`, and can't be built in a copy. They are built where they are, and the report says so. If such a project also changes its source folder, the run stops, so that no build with changed flags writes there. Outputs that Ninja or the makefiles name are noticed before anything is built. Files that a build step or a test writes without naming them are noticed after the normal build has done it once.
+- If the project puts its programs or other outputs into a folder outside of its own, for example over an absolute path, nothing is built. Only files that the project writes there without telling CMake are not noticed.
+- The tool keeps CMake from listing its builds in `~/.cmake/packages`. A project that sets `CMAKE_EXPORT_PACKAGE_REGISTRY` itself can still do that.
+
+If no test passes at first, the builds are done in a folder inside the copies, because some tests look for their files in `..`.
 
 `rsotherbuild --help` lists the other options, among them `--only`, `--skip`, `--json` and `--test-timeout`.
 
@@ -140,7 +152,7 @@ The normal build runs its tests twice, and only tests that pass both times are c
 A test that finishes quickly and then runs into the time limit under a setting is reported as a hang. If it was already slow, it is listed but not counted. So is a test
 
 - whose repeats disagree,
-- that the system killed, which happens when memory runs out,
+- that was killed, by the system because memory ran out, or by the tool because it printed too much (half a gigabyte, or less on a machine with less than 8 GB of memory),
 - that could not start because a shared library was not found,
 - that fails where part of the build is missing, because it may only miss a program or a file. To find out, the tool runs the suite in a copy of the normal build that lacks the same files, and also those that a failed step has left unfinished. If the test still passes there, it does count.
 
@@ -172,7 +184,7 @@ A difference is not always a bug in your program. The test itself may be too str
 runs-on: ubuntu-24.04  # or ubuntu-24.04-arm
 steps:
   - uses: actions/checkout@v5
-  - uses: Revengesuzuki/rsOtherBuild@v0.8.2
+  - uses: Revengesuzuki/rsOtherBuild@v0.9.0
     with:
       cmake-args: |
         -DMYLIB_TESTS=ON
@@ -186,7 +198,6 @@ The job fails if there is a finding, and the result appears in the job summary. 
 
 - Code your tests don't run.
 - Libraries that are already compiled. Only code built by your CMake project changes. If such a library passes `char` values back and forth, `unsigned-char` can break a test that is fine on a real ARM system.
-- Programs that your project puts into a folder outside of both its source and its build folder. Every build overwrites them there, so a test that differs is listed as unsteady.
 - Fortran and other languages. Only C and C++ files get the flags.
 - Flags inside the source, such as `#pragma` lines and function attributes.
 - Which of the many differences between GCC and Clang made a test fail.

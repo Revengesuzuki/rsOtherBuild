@@ -541,7 +541,7 @@ Prediction: every setting reaches the projects of the first list, and the plante
 
 No test of the two was called unsteady for being repeated alone. There were no findings without the plant. The second project was run without it for `dirty-heap` only, because its tests take three minutes.
 
-## Checks before version 3.0.0
+## Rounds of checks
 
 The first round was on 31 December 2026. All source files, the action and the commands of the README were gone through. Each mistake was shown by a test before it was fixed.
 
@@ -592,58 +592,35 @@ The fifth round was done with version 0.8.2 and found nothing. It is the first o
 - The archives for x86-64 and ARM were tried with the commands of the README, the one for ARM under emulation.
 - The workflow `example.yml` used the action by its public name on a free standard runner.
 
-Two ways remain in which a run can change the source folder, and the README names both: the project's own CMake files and tests, and with Make a custom command that writes there.
+The sixth round, on version 0.8.2, found more, so the count starts again at zero. This time the question was only what a run leaves behind. 17 sample projects were checked with a list of every file, its content, rights and date before and after: the project, the folders next to it, the home folder and `/tmp`. Each was run with Ninja and with Make, with and without `--fast`, `--drop-objects`, `--ccache` and `--keep`, apart from the one that never stops printing, which ran without these options. Version 0.8.2 failed in these ways:
 
-## ARM
+- Files that a project writes to its source folder from its CMake files, from a custom command or from a test were written there by the changed builds too, with their flags in them.
+- Programs in a folder outside of the project were replaced.
+- `export(PACKAGE)` listed the builds in the home folder.
+- With a backslash in the path, CMake worked in another folder.
+- A test that never stops printing used up the memory of the machine.
+- Ctrl+\ left the build running, and interrupted runs left files in `/tmp`.
+- If a copy failed because the disk was full, the whole run ended.
 
-Compilers were asked, not only their manuals. On 64-bit ARM Linux with GCC 13 and Clang 18:
+Each has a test that failed before the change. Instead of watching for more ways in which a project can write to its own folder, every build now gets a copy of it. The same 17 projects now leave nothing behind, apart from the cache of ccache when `--ccache` is given.
 
-- plain `char` is unsigned, and `a*b+c` is fused at `-O2` without any flag. The exception is GCC with a strict C standard such as `-std=c11`.
-- Clang fuses again if `-ffast-math`, `-Ofast` or `-ffp-model=precise` comes after `-ffp-contract=off`. GCC does not. So the tool no longer reads the flags to find out whether a setting holds. It gives them to the project's compiler with a one-line function and looks for a fused instruction.
-- GCC evaluates function arguments from left to right there, and from right to left on x86-64. `other-compiler` therefore can't find that mistake on ARM.
+Also tried with the changed program:
 
-On 26 December 2026 all 23 tests passed on ARM twice: in an Ubuntu 24.04 system under QEMU, and on GitHub's `ubuntu-24.04-arm` runner, where the action also found all seven planted mistakes. Three of the 23 projects were run under QEMU as well, 91 tests in all, and none differed.
+- read-only projects, links that lead out of the project, and 11 unusual names for the project and for the work folder, among them ones with a space, a semicolon, a line break, quotes and `$(...)`
+- a disk that gets full at different points of a run, and 136 runs that were stopped at a random moment by one of four signals: no process and no file was left
+- 1500 command lines put together at random from options and odd values: no crash and no run without an end
+- all programs that a run starts and all files it opens, recorded with strace, in a project that holds files named `cmake`, `ninja`, `g++` and so on: none of them ran, and there was no network connection
+- five projects from GitHub with all settings, and with Make for two of the settings: the results are the same as with 0.8.2, and none of their folders changed. With 0.8.2, the tests of one of them had left nine files in its folder
 
-On 31 December 2026 the 45 tests of what will be version 0.8.0 ran on ARM under emulation only: QEMU ran the programs of an Ubuntu 24.04 system for ARM one by one, on an x86-64 machine. 44 passed. `build_timeout` failed, because the build it wants to be done in 8 seconds took longer while another test ran beside it. It passed alone. The time limit of the tests was raised from 10 to 50 minutes for this. Later that day the 48 tests of version 0.8.0 passed on GitHub's x86-64 and ARM runners.
-
-## macOS
-
-A short trial on a GitHub runner with macOS 15 on Apple Silicon, on 26 December 2026. The tool itself was not ported.
-
-| Setting | On macOS |
-|---|---|
-| `unsigned-char`, `stack-pattern`, `split-math` | the same flags work |
-| `other-compiler` | Homebrew GCC is there, but with another standard library, so it changes more than the compiler |
-| `dirty-heap` | `MallocPreScribble=1` left new memory at zero |
-| `reverse-init` | Apple's linker has no option for it |
-
-Two of the six settings of version 0.2.0 have no known way there and there is no Mac to develop on, so macOS stays unsupported.
-
-## Decisions
-
-- Linux with glibc only, on x86-64 and 64-bit ARM. The tool does not build elsewhere.
-- `--only` and `--skip` accept the ARM name on x86-64 and the other way round, so one CI file works on both.
-- `--fast` is not the default, because two settings in one build could cancel each other out.
-- The release program is linked statically. Whether `dirty-heap` works is therefore tried with a small program built by the project's compiler, since the tool's own C library may be another one.
-- The action builds the tool from source. It takes seconds and always matches the version that was asked for.
-- CI runs on x86-64 and ARM for every change of the code. Until 31 December 2026 ARM was only started by hand.
-- Flags go through `CMAKE_C_FLAGS` and `CMAKE_CXX_FLAGS`, so that the project's own compiler checks see them. If the project overwrites those variables, the per-configuration variables are tried.
-- The default build is `-O2` without `NDEBUG`, so that tests built on `assert` still check something.
-- When `fused-math` fails, a control build with the same CPU flags but no fusing decides which of the two is to blame.
-- If the normal build already behaves the way a setting asks for, the setting is reported as no different from the normal build.
-- Files that fail to build in the normal build too are reported once, with that build, and not again under every setting.
-- `--drop-objects` is an option and not the default, because it helps less than expected and a test may want to build something. On 11 projects, checked with three settings each and measured about twice a second, the peak fell to 42%, 61%, 63%, 67%, 70%, 72%, 73%, 80%, 86%, 92% and 99%. The results were the same with and without it. The last build always needs its objects while it links, so the peak can't fall by more than what the finished trees hold.
-- A full disk was tried for real, on a 3 MB file system. Version 0.4.0 reported it as a file that does not compile with `unsigned-char`.
-- The rules are covered by tests, and each of 32 rules was broken on purpose to see a test fail. The two rules that came with version 0.4.0 were broken later, in 16 ways. The tests noticed 6. One way changes nothing, and for the other 9 there are tests now. The rules of version 0.6.0 were broken in 11 ways, and the tests missed one at first.
-- No server, no paid service, no telemetry.
+Not tried: other file systems than ext4 and tmpfs, a real power cut, and a project that needs more than 2 GB for a copy. What a project's own code does outside of its folder is still not held back, and the README says so.
 
 ## Schedule
 
-| Until | Work |
-|---|---|
-| 1 January | improvements and whatever is still open (command line tool, GitHub Action and macOS trial done on 26 December) |
-| 2 to 4 January | checks and bug fixes only |
-| 5 January | version 3.0.0 and the last README |
-| 7 January, 00:00 | the end |
+Changed on 31 December 2026. The versions 1.0.0, 2.0.0 and 3.0.0 come one after the other, and each has one large new feature that a user notices. Fixes, checks and documentation go into versions with a small number.
 
-The dates were moved forward on 31 December 2026. Version 3.0.0 has no new features. It comes after two checks in a row that find nothing, with all tests passing on x86-64 and ARM.
+| Version | Content |
+|---|---|
+| 0.9.0 | the fixes of the sixth round |
+| 1.0.0, 2.0.0, 3.0.0 | one large feature each, chosen for a real need and written down here before the work starts |
+
+Each of the three is released when its tests pass on x86-64 and ARM, when a round of checks over the new code finds nothing, and when the comparison of files before and after a run has been done again with it. It is also tried on real projects first. The aim is to be done by 7 January 2027, 00:00. If that is too short, the checks stay and the version waits.

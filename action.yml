@@ -34,6 +34,7 @@ runs:
           echo "::error::rsOtherBuild only runs on Linux on x86-64 and 64-bit ARM."
           exit 2
         fi
+        cd "$RUNNER_TEMP"
         env -u CXXFLAGS -u CFLAGS -u LDFLAGS cmake -S "$GITHUB_ACTION_PATH" -B "$RUNNER_TEMP/rsotherbuild" -DBUILD_TESTING=OFF > "$RUNNER_TEMP/rsotherbuild.log" 2>&1 \
           && cmake --build "$RUNNER_TEMP/rsotherbuild" -j "$(nproc)" >> "$RUNNER_TEMP/rsotherbuild.log" 2>&1 \
           || { cat "$RUNNER_TEMP/rsotherbuild.log"; exit 2; }
@@ -49,14 +50,19 @@ runs:
       run: |
         set -uo pipefail
         args=() cmake_args=()
+        set -f
         for s in $ONLY; do args+=(--only "$s"); done
         for s in $SKIP; do args+=(--skip "$s"); done
         while IFS= read -r line; do [ -n "$line" ] && args+=("$line"); done <<< "$OPTIONS"
         while IFS= read -r line; do [ -n "$line" ] && cmake_args+=("$line"); done <<< "$CMAKE_ARGS"
         # a name of its own, so that a second use of the action in the same job leaves this report alone
         report=$(mktemp -u "$RUNNER_TEMP/rsotherbuild-XXXXXX.json")
+        # what a test prints must not be taken for a command to GitHub
+        token=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+        echo "::stop-commands::$token"
         code=0
-        "$RUNNER_TEMP/rsotherbuild/rsotherbuild" "$SOURCE" --work "$RUNNER_TEMP/rsotherbuild-work" --json "$report" --markdown "$GITHUB_STEP_SUMMARY" "${args[@]}" -- "${cmake_args[@]}" || code=$?
+        "$RUNNER_TEMP/rsotherbuild/rsotherbuild" "$SOURCE" --work "$RUNNER_TEMP/rsotherbuild-work" --json "$report" --markdown "$GITHUB_STEP_SUMMARY" "${args[@]}" -- "${cmake_args[@]}" 2>&1 || code=$?
+        printf '\n::%s::\n' "$token"
         echo "report=$report" >> "$GITHUB_OUTPUT"
         findings=$(sed -n 's/^  "findings": \([0-9]*\),$/\1/p' "$report" 2>/dev/null | head -n 1)
         echo "findings=$findings" >> "$GITHUB_OUTPUT"

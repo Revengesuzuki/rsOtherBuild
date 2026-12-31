@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.9.0
+
+This version is about leaving your files alone. Everyone who uses an earlier version should update, also those who only use the action.
+
+- Every build now has its own copy of the source folder. Before, only some projects got copies, and a project that writes to its source folder at another moment did so in yours, with the flags of each setting in turn. That could be a header made by `configure_file`, the link to `compile_commands.json`, a file from a custom command or the output of a test. Projects that can't be built in a copy are built where they are, and the run stops if they change their folder.
+- A project that puts its programs outside of its own folder is refused. Before, every build replaced the programs there.
+- `export(PACKAGE)` no longer lists the builds in `~/.cmake/packages`. Before, other projects could find them there and use a build with changed flags.
+- A folder with a backslash in its path is refused. CMake takes it for a slash and worked in another folder.
+- A test that never stops printing is killed. CTest keeps what a test prints in memory, and could use up all there was.
+- Ctrl+\ stops the build that is running, as Ctrl+C does, and an interrupted run leaves no temporary files behind.
+- The action builds itself in a folder of its own, so files of the checked project no longer get in the way. What a test prints is not taken for a command to GitHub.
+- A line break in the name of a test no longer splits a line of the report.
+
 ## 0.8.2
 
 - `-B`, `-S` and a folder among the arguments for CMake are refused. Before, `-- -B build` or `-- build` made the tool configure and build in that folder, which could be one of yours.
