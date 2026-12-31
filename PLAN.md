@@ -583,6 +583,15 @@ It tried 17 unusual names for the project folder, about 50 command lines with wr
 
 The fourth round copied 79,000 made-up projects with random links and compared where each link leads. A few still led back into the project, always over a second link or a folder that does not exist. Such paths are now followed step by step, and none of the 79,000 fails any more. A link that can't lead anywhere, whatever is built, is left out of the copy. 1,500 of these projects are part of the unit tests. So this round does not count either.
 
+The fifth round was done with version 0.8.2 and found nothing. It is the first one that counts.
+
+- The code that is new since 0.8.1 was read again.
+- Six sample projects ran with six sets of options each (none, `--fast`, `--drop-objects`, `--ccache`, these three together, `--keep`). The findings were the same every time, and the project folders were unchanged.
+- With a work folder on a full disk of 700 KB, every setting that could not be built was listed as such.
+- On two projects from GitHub, versions 0.8.1 and 0.8.2 gave the same result. A third could not be compared, because the library for its tests was missing, and a fourth was too slow for the time limit of this trial.
+- The archives for x86-64 and ARM were tried with the commands of the README, the one for ARM under emulation.
+- The workflow `example.yml` used the action by its public name on a free standard runner.
+
 Two ways remain in which a run can change the source folder, and the README names both: the project's own CMake files and tests, and with Make a custom command that writes there.
 
 ## ARM
