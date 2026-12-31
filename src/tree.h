@@ -80,6 +80,9 @@ void copy_source(const std::filesystem::path& from, const std::filesystem::path&
 
 // The first compiler or CMake error in a log, on one line.
 std::string first_error(const std::string& log);
+// Ninja's reason if it stopped over the build plan itself. It then builds little or nothing, where Make
+// builds whatever it can.
+std::string ninja_gave_up(const std::string& log);
 
 // The line that says the machine ran out of disk space or memory, or that the compiler itself
 // crashed. Empty if none does.

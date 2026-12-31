@@ -308,10 +308,21 @@ std::string first_error(const std::string& log) {
             if (vague.empty()) vague = printable(trim(l).substr(0, 300));
             continue;
         }
-        for (const char* mark : {"error: ", "Error: ", "undefined reference", "undefined symbol", "ld: cannot find "})
+        for (const char* mark : {"error: ", "Error: ", "undefined reference", "undefined symbol", "ld: cannot find ", "No rule to make target"})
             if (l.find(mark) != std::string::npos) return printable(trim(l).substr(0, 300));
     }
-    return vague;
+    return vague.empty() ? ninja_gave_up(log) : vague;
+}
+
+std::string ninja_gave_up(const std::string& log) {
+    for (const auto& l : split_lines(log)) {
+        if (l.rfind("ninja: error: ", 0) == 0) return printable(trim(l).substr(0, 300));
+        if (l.rfind("ninja: build stopped: ", 0) != 0) continue;
+        bool usual = false;
+        for (const char* mark : {"subcommand failed", "cannot make progress", "interrupted"}) usual = usual || l.find(mark) != l.npos;
+        if (!usual) return printable(trim(l).substr(0, 300));
+    }
+    return {};
 }
 
 std::string not_about_the_code(const std::string& log) {

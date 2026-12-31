@@ -214,6 +214,7 @@ private:
         t.dir = copies_ ? t.root / "build" : t.root;
         if (!copies_) return;
         t.source = t.root / "source";
+        if (inside_) t.dir = t.source / (fs::exists(source_ / "build") ? "build-rsotherbuild" : "build");
         t.cmake_args = args_;
         for (auto& a : t.cmake_args) a = with_other_folder(a, source_.string() + "/", t.source.string() + "/");
     }
@@ -238,14 +239,28 @@ private:
         return copies_ ? with_other_folder(text, base_.root.string() + "/", t.root.string() + "/") : text;
     }
 
+    void remove_logs() const {
+        for (const auto& e : fs::directory_iterator(base_.logs)) fs::remove(e.path());
+    }
+
+    bool normal_in_copy(Report& r) {
+        drop(base_);
+        copies_ = true;
+        place(base_, "normal");
+        base_.normal_dir = base_.dir;
+        base_.tests.clear();
+        remove_logs();
+        return normal(r);
+    }
+
     bool normal(Report& r) {
-        say_("normal build");
+        say_(base_.generator == "Ninja" ? "normal build" : "normal build with Make");
         drop(base_);
         r.compiler = trim(split_lines(capture({cxx_, "--version"}) + "\n").front());
         auto start = fs::last_write_time(work_ / marker);
         if (!configure(base_)) {
             r.error = "The normal build does not configure. " + base_.why("configure") + "\nLog: " + base_.log("configure").string();
-            if (copies_) r.error += "\nIt was tried in a copy of the source folder, because the project puts " + r.in_source + " into that folder.";
+            if (!r.in_source.empty()) r.error += "\nIt was tried in a copy of the source folder, because the project puts " + r.in_source + " into that folder.";
             return false;
         }
         normal_db_ = commands_of(base_);
@@ -256,18 +271,18 @@ private:
             return false;
         }
         r.normal_incomplete = !base_.build();
-        if (r.normal_incomplete) r.normal_error = base_.why("build");
+        if (std::string log = r.normal_incomplete && base_.generator == "Ninja" ? read_file(base_.log("build")) : ""; !ninja_gave_up(log).empty() && not_about_the_code(log).empty() && !find_program("make").empty()) {
+            base_.generator = "Unix Makefiles";
+            remove_logs();
+            return normal(r);
+        }
+        r.normal_error = r.normal_incomplete ? base_.why("build") : "";
         if (!copies_) {
             // The next build would overwrite these, and the normal build would have the wrong programs from then on.
             left_in_source_ = written_since(source_, start, work_);
             if (!left_in_source_.empty()) {
-                drop(base_);
-                copies_ = true;
                 r.in_source = left_in_source_.front().string();
-                place(base_, "normal");
-                base_.normal_dir = base_.dir;
-                for (const auto& e : fs::directory_iterator(work_ / "logs")) fs::remove(e.path());
-                return normal(r);
+                return normal_in_copy(r);
             }
         }
         made_ = base_.made();
@@ -278,10 +293,16 @@ private:
         if (one && two) r.baseline = split_baseline(*one, *two);
         if (one) r.not_built_tests = static_cast<size_t>(std::count_if(one->begin(), one->end(), [](const TestResult& t) { return t.outcome == Outcome::not_run && t.output.find("Unable to find ") != std::string::npos; }));
         limit_ = limit_for(r.baseline.slowest, o_.test_timeout);
+        // Many tests look for their files in "..", because the build folder is usually made in the source folder.
+        if (r.baseline.steady.empty() && !inside_ && one && std::any_of(one->begin(), one->end(), [](const TestResult& t) { return t.outcome == Outcome::failed; })) {
+            inside_ = r.build_inside = true;
+            return normal_in_copy(r);
+        }
         if (r.baseline.steady.empty()) {
             r.error = one && !one->empty() ? "No test passes twice in the normal build, so there is nothing to compare." : "CTest found no tests in the normal build.";
             if (auto off = base_.test_options_off(); (!one || one->empty()) && !off.empty())
                 r.error += (off.size() == 1 ? " This option is off: " : " These options are off: ") + join(off, ", ") + ". Try -- -D" + off[0] + "=ON";
+            if (inside_) r.error += " It was also tried with the build folder inside a copy of the source folder.";
             if (r.normal_incomplete) r.error += " The build had errors: " + r.normal_error;
             if (r.not_built_tests > 0) r.error += "\n" + not_built_hint(r.not_built_tests);
             r.error += "\nLogs: " + base_.logs.string();
@@ -687,6 +708,7 @@ private:
     fs::path source_;
     std::vector<std::string> args_;  // for CMake, as the user gave them
     bool copies_ = false;  // each build gets its own copy of the source
+    bool inside_ = false;  // and is done in a folder of that copy
     std::vector<fs::path> left_in_source_;  // programs that the project puts there
     Tree base_;
     std::vector<CompileCommand> normal_db_;

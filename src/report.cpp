@@ -62,7 +62,8 @@ std::string result_line(const SettingResult& s) {
     for (const auto& f : s.doubtful) (f.kind == Kind::too_slow ? slow : f.kind == Kind::killed ? killed : f.kind == Kind::missing_parts ? missing : f.kind == Kind::not_started ? not_started : unsteady)++;
     if (fails) p.push_back(count(fails, "test fails", "tests fail") + " only here");
     if (hangs) p.push_back(count(hangs, "test hangs", "tests hang") + " only here");
-    if (s.findings.empty()) p.push_back("no difference in " + count(static_cast<size_t>(s.ran) - s.doubtful.size() - s.not_repeated.size(), "test", "tests"));
+    // with none left, the lines below say what became of them
+    if (size_t same = static_cast<size_t>(s.ran) - s.doubtful.size() - s.not_repeated.size(); s.findings.empty() && same > 0) p.push_back("no difference in " + count(same, "test", "tests"));
     if (slow) p.push_back(count(slow, "slow test", "slow tests") + " ran out of time");
     if (unsteady) p.push_back(count(unsteady, "unsteady test", "unsteady tests"));
     if (killed) p.push_back(count(killed, "test was", "tests were") + " killed by the system, which happens when memory runs out");
@@ -93,6 +94,7 @@ std::string normal_line(const Report& r) {
 }
 
 std::string in_source_line(const Report& r) {
+    if (r.build_inside) return "No test passes in a build folder outside of the source folder, so each build has its own copy of the source folder and is done inside it.";
     return "The project puts " + r.in_source + " into its source folder, so each build has its own copy of that folder.";
 }
 
@@ -164,7 +166,7 @@ std::string text_report(const Report& r) {
     std::string out = normal_line(r) + "\n";
     for (const auto& t : r.baseline.unsteady) out += "  unsteady, left out: " + t + "\n";
     if (r.normal_incomplete) out += "  it had build errors: " + r.normal_error + "\n";
-    if (!r.in_source.empty()) out += "  " + in_source_line(r) + "\n";
+    if (r.source_copied()) out += "  " + in_source_line(r) + "\n";
     if (r.not_built_tests > 0) out += "  " + not_built_hint(r.not_built_tests) + "\n";
     out += "\n";
     size_t w = 0;
@@ -191,7 +193,7 @@ std::string text_report(const Report& r) {
 std::string markdown_report(const Report& r) {
     std::string out = "## rsOtherBuild\n\n";
     if (!r.error.empty()) return out + plain(r.error) + "\n";
-    out += plain(summary(r)) + " " + plain(normal_line(r)) + (r.in_source.empty() ? "" : " " + plain(in_source_line(r))) + "\n\n| Setting | Result |\n|---|---|\n";
+    out += plain(summary(r)) + " " + plain(normal_line(r)) + (r.source_copied() ? " " + plain(in_source_line(r)) : "") + "\n\n| Setting | Result |\n|---|---|\n";
     for (const auto& s : r.settings) out += "| `" + s.setting.name + "` | " + plain(result_line(s)) + " |\n";
     if (std::string t = shared_build(r); !t.empty()) out += "\n" + plain(t) + "\n";
     for (const auto& s : r.settings)
@@ -212,7 +214,7 @@ std::string json_report(const Report& r) {
     if (!r.error.empty()) return out + ",\n  \"error\": " + json_quote(r.error) + "\n}\n";
     std::vector<std::string> steady;
     for (const auto& t : r.baseline.steady) steady.push_back(t.name);
-    out += ",\n  \"complete\": " + std::string(r.complete() ? "true" : "false") + ",\n  \"findings\": " + std::to_string(r.findings()) + ",\n  \"source_copied\": " + (r.in_source.empty() ? "false" : "true");
+    out += ",\n  \"complete\": " + std::string(r.complete() ? "true" : "false") + ",\n  \"findings\": " + std::to_string(r.findings()) + ",\n  \"source_copied\": " + (r.source_copied() ? "true" : "false");
     out += ",\n  \"normal\": {\"compiler\": " + json_quote(r.compiler) + ", \"passing\": " + strings(steady) + ", \"failing\": " + strings(r.baseline.failing) + ", \"unsteady\": " + strings(r.baseline.unsteady) +
            ", \"not_run\": " + strings(r.baseline.not_run) + ", \"build_error\": " + json_quote(r.normal_error) + ", \"seconds\": " + std::to_string(r.normal_seconds) + "},\n  \"settings\": [";
     for (size_t i = 0; i < r.settings.size(); ++i) {
