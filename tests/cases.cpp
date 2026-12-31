@@ -606,6 +606,12 @@ static const std::map<std::string, std::function<void()>> cases = {
         EXPECT(!fs::exists(work / "normal"));
         EXPECT(!fs::exists(work / other_char));
     }},
+    {"own_compiler", [] {
+        Got g = check("own_compiler", {"--only", other_char, "--only", "other-compiler"});
+        EXPECT_EQ(g.found(other_char), "sign:fails");
+        EXPECT_EQ(g.status("other-compiler"), "same as normal");
+        EXPECT(g.json["normal"]["compiler"].string.find("clang") != std::string::npos);
+    }},
     {"program_in_current_folder", [] {
         // with "." or an empty entry in PATH, a file of the project could stand in for cmake or a compiler
         const fs::path here = g_dir / "here";
