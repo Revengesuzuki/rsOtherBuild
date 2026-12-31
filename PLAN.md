@@ -536,7 +536,7 @@ Compilers were asked, not only their manuals. On 64-bit ARM Linux with GCC 13 an
 
 On 26 December 2026 all 23 tests passed on ARM twice: in an Ubuntu 24.04 system under QEMU, and on GitHub's `ubuntu-24.04-arm` runner, where the action also found all seven planted mistakes. Three of the 23 projects were run under QEMU as well, 91 tests in all, and none differed.
 
-On 31 December 2026 the 45 tests of what will be version 0.8.0 ran on ARM under emulation only: QEMU ran the programs of an Ubuntu 24.04 system for ARM one by one, on an x86-64 machine. 44 passed. `build_timeout` failed, because the build it wants to be done in 8 seconds took longer while another test ran beside it. It passed alone. The time limit of the tests was raised from 10 to 50 minutes for this. Later that day the 47 tests of version 0.8.0 passed on GitHub's x86-64 and ARM runners.
+On 31 December 2026 the 45 tests of what will be version 0.8.0 ran on ARM under emulation only: QEMU ran the programs of an Ubuntu 24.04 system for ARM one by one, on an x86-64 machine. 44 passed. `build_timeout` failed, because the build it wants to be done in 8 seconds took longer while another test ran beside it. It passed alone. The time limit of the tests was raised from 10 to 50 minutes for this. Later that day the 48 tests of version 0.8.0 passed on GitHub's x86-64 and ARM runners.
 
 ## macOS
 

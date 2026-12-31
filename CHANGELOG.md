@@ -11,6 +11,7 @@
 - It also refuses if there is a link in the work folder. Before, such a link could make it delete or overwrite files somewhere else.
 - `.` and other relative entries in `PATH` are ignored, so a file in the current folder can't run in place of `cmake` or a compiler.
 - Folders that a test has made read-only are deleted too. Before, they stayed and mixed with the next run. The same happened to every folder if `--work` ended in a slash.
+- `other-compiler` is "same as normal" for a project that names that compiler itself. Before, it said "no difference". The report also names the compiler that such a project really uses.
 - The report no longer says "no difference in 0 tests", and it gives the reason if Ninja or Make stops over the build plan.
 - PLAN.md has two new trials, one on projects that put their programs into the source folder and one on projects with compiler flags of their own.
 
