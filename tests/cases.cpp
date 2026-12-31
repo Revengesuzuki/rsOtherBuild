@@ -1,4 +1,7 @@
 // Runs the finished program on the small projects in tests/project and reads its JSON.
+#include <signal.h>
+#include <unistd.h>
+
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -304,6 +307,9 @@ static const std::map<std::string, std::function<void()>> cases = {
         fs::copy(original, mine, fs::copy_options::recursive);
         fs::create_directories(mine / "old-build");
         std::ofstream(mine / "old-build/CMakeCache.txt") << "\n";
+        // what an earlier build of the user's has put there
+        fs::create_directories(mine / "bin");
+        std::ofstream(mine / "bin/sign") << "keep me\n";
         g_project = mine.string();
         for (const std::vector<std::string>& options : {std::vector<std::string>{}, {"--fast"}}) {
             Got g = check("into_source", options);
@@ -323,6 +329,12 @@ static const std::map<std::string, std::function<void()>> cases = {
         }
         for (const char* mode : {"--strict", "--fast"})
             EXPECT_EQ(check("into_source", {"--only", other_char, "--only", "stack-pattern", mode}, {"-DALREADY=ON"}).status(other_char), "same as normal");
+        EXPECT_EQ(rsob::read_file(mine / "bin/sign"), "keep me\n");
+        EXPECT(!fs::exists(mine / "bin/gcc_only"));
+        check("into_source", only_char, {"-G", "Unix Makefiles"});
+        EXPECT_EQ(rsob::read_file(mine / "bin/sign"), "keep me\n");
+        if (!rsob::find_program("ninja").empty()) check("writes_a_header", only_char);
+        EXPECT_EQ(rsob::read_file(mine / "ok.cpp"), rsob::read_file(fs::path(original) / "ok.cpp"));
         // the folder can also come from the command line
         EXPECT_EQ(check("pinned_half", only_char, {"-DCMAKE_RUNTIME_OUTPUT_DIRECTORY=" + (mine / "out").string()}).found(other_char), "sign:fails");
         // seen from inside the project, the copies must not hold each other
@@ -430,6 +442,10 @@ static const std::map<std::string, std::function<void()>> cases = {
         EXPECT_EQ(g.found("no-asserts"), "work_in_assert:fails");
         EXPECT(!g.setting("no-asserts")["findings"].array.at(0)["passes_with_the_same_gaps"].boolean);
         EXPECT(!fs::exists(g_dir / "work/normal-set-aside"));
+        // a run that was stopped can leave one with folders that are read-only
+        fs::create_directories(g_dir / "work/normal-set-aside/locked/below");
+        fs::permissions(g_dir / "work/normal-set-aside/locked", fs::perms::owner_read | fs::perms::owner_exec);
+        EXPECT_EQ(check("clean", only_char).code, 0);
     }},
     {"parts_missing_wrong_content", [] {
         Got g = check("gap_wrong_content", {"--only", "other-compiler"});
@@ -630,7 +646,121 @@ static const std::map<std::string, std::function<void()>> cases = {
         EXPECT_EQ(g.found("no-asserts"), "work_in_assert:fails");
         EXPECT(fs::exists(g_dir / "work" / other_char / "source/real/sign"));
         EXPECT_EQ(rsob::read_file(g_dir / "work" / other_char / "source/outside.txt"), "x\n");
+        // the same by other routes: out of the project and back in, and over a second name of its folder
+        fs::create_directory_symlink(mine, g_dir / "alias");
+        for (const fs::path& route : {fs::path("../project/real"), g_dir / "alias/real"}) {
+            fs::remove(mine / "bin");
+            fs::remove_all(mine / "real");
+            fs::create_directories(mine / "real");
+            fs::create_directory_symlink(route, mine / "bin");
+            g = check("into_source", {"--only", other_char});
+            EXPECT_EQ(g.found(other_char), "sign:fails");
+            EXPECT(fs::exists(g_dir / "work" / other_char / "source/real/sign"));
+        }
+        // a link that leads out of the project works too if the project itself is named over a link
+        fs::create_directories(g_dir / "elsewhere");
+        fs::create_directory_symlink(mine, g_dir / "elsewhere/link");
+        g_project = (g_dir / "elsewhere/link").string();
+        g = check("into_source", {"--only", other_char});
+        EXPECT_EQ(rsob::read_file(g_dir / "work" / other_char / "source/outside.txt"), "x\n");
         g_project = original;
+    }},
+    {"finished_library", [] {
+        // it comes with the project, so no setting can change it
+        const std::string original = g_project;
+        const fs::path mine = g_dir / "project", library = mine / "library.so";
+        fs::copy(original, mine, fs::copy_options::recursive);
+        fs::copy_file(rsob::find_program("sh"), library);
+        fs::last_write_time(library, fs::last_write_time(library) - std::chrono::hours(1));
+        g_project = mine.string();
+        Got g = check("into_source", {"--only", "reverse-init"});
+        EXPECT_EQ(g.status("reverse-init"), "no difference");
+        EXPECT(g.json["complete"].boolean);
+        g_project = original;
+    }},
+    {"unreadable_folder", [] {
+        const std::string original = g_project;
+        const fs::path mine = g_dir / "project";
+        fs::copy(original, mine, fs::copy_options::recursive);
+        fs::create_directories(mine / "private/data");
+        fs::permissions(mine / "private", fs::perms::none);
+        const bool everything_is_readable = access((mine / "private/data").c_str(), F_OK) == 0;  // for root
+        g_project = mine.string();
+        Got g = check("into_source", only_char);
+        EXPECT(everything_is_readable || (g.code == 2 && g.text.find("Could not copy " + (mine / "private").string()) != std::string::npos));
+        g_project = original;
+    }},
+    {"link_as_build_folder", [] {
+        // it leads nowhere yet, and the builds must not be done behind it
+        const std::string original = g_project;
+        const fs::path mine = g_dir / "project";
+        fs::copy(original, mine, fs::copy_options::recursive);
+        fs::create_directory_symlink(g_dir / "nowhere", mine / "build");
+        g_project = mine.string();
+        Got g = check("reads_from_above", only_char);
+        EXPECT_EQ(g.found(other_char), "sign_above:fails");
+        EXPECT(!fs::exists(g_dir / "nowhere"));
+        g_project = original;
+    }},
+    {"folders_for_cmake", [] {
+        // the tool chooses the folders, or it would build in one of the user's
+        const fs::path theirs = g_dir / "theirs";
+        fs::create_directories(theirs);
+        std::ofstream(theirs / "CMakeCache.txt") << "keep me\n";
+        for (const std::vector<std::string>& extra : std::vector<std::vector<std::string>>{{"-B", theirs.string()}, {"-B" + theirs.string()}, {theirs.string()}, {"-S", g_project}, {"-H" + g_project}}) {
+            Got g = check("clean", only_char, extra);
+            EXPECT_EQ(g.code, 2);
+            EXPECT(g.text.find(extra[0]) != std::string::npos);
+            EXPECT_EQ(rsob::read_file(theirs / "CMakeCache.txt"), "keep me\n");
+            EXPECT(!fs::exists(theirs / "CMakeFiles"));
+        }
+        // a value may be an argument of its own
+        EXPECT_EQ(check("clean", only_char, {"-D", "CMAKE_BUILD_TYPE=Debug"}).code, 0);
+        Got g = check("clean", {"--only", "no-asserts"}, {"-D", "CMAKE_CXX_FLAGS=-UNDEBUG"});
+        EXPECT_EQ(g.status("no-asserts"), "not applied");
+        // the build has to be driven the way its generator wants it
+        g = check("clean", only_char, {"-G", "Unix Makefiles"});
+        EXPECT(g.json["complete"].boolean);
+        EXPECT_EQ(check("clean", only_char, {"-GNinja Multi-Config"}).code, 2);
+    }},
+    {"folder_in_an_argument", [] {
+        // the project's folder is replaced by the copy, but not where another path only contains its name
+        const std::string original = g_project;
+        const fs::path mine = g_dir / "project", longer = fs::path(g_dir.string() + "/beside" + mine.string());
+        fs::copy(original, mine, fs::copy_options::recursive);
+        fs::create_directories(longer);
+        std::ofstream(longer / "data.txt") << "x\n";
+        std::ofstream(mine / "data.txt") << "x\n";
+        g_project = mine.string();
+        // no test passes at first because of the read from "..", so there are copies
+        for (const fs::path& named : {longer, mine}) {
+            Got g = check("reads_from_above", {"--only", other_char, "--keep"}, {"-DNAMED=" + named.string()});
+            EXPECT_EQ(g.found(other_char), "sign_above:fails");
+            const std::string cache = rsob::read_file(g_dir / "work" / other_char / "source/build/CMakeCache.txt");
+            EXPECT(cache.find("NAMED:UNINITIALIZED=" + (named == mine ? g_dir / "work" / other_char / "source" : longer).string() + "\n") != std::string::npos);
+        }
+        g_project = original;
+    }},
+    {"folder_behind_a_link", [] {
+        // "link/.." is the folder above the one that the link leads to
+        const std::string original = g_project;
+        fs::create_directories(g_dir / "a/b");
+        fs::copy(original, g_dir / "a/project", fs::copy_options::recursive);
+        fs::create_directory_symlink(g_dir / "a/b", g_dir / "link");
+        fs::create_directories(g_dir / "project");
+        std::ofstream(g_dir / "project/CMakeLists.txt") << "message(FATAL_ERROR \"another project\")\n";
+        g_project = (g_dir / "link/../project").string();
+        EXPECT_EQ(check("clean", only_char).code, 0);
+        g_project = original;
+    }},
+    {"ignored_signals", [] {
+        // under nohup the run goes on when the terminal closes, and a parent that ignores its children hides no failed build
+        const fs::path work = g_dir / "work";
+        std::thread run([&] { rsob::run({{"sh", "-c", "trap '' HUP CHLD; echo $$ > \"$0\"; exec \"$@\"", (g_dir / "pid").string(), g_program, g_project, "--only", other_char, "--work", work.string(), "--", "-DCASE=never_builds"}, {{"CXX", "g++"}, {"CC", "gcc"}}, {}, g_dir / "log.txt", 0}); });
+        while (!fs::exists(work / "normal")) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        kill(std::stoi(rsob::read_file(g_dir / "pid")), SIGHUP);
+        run.join();
+        EXPECT(rsob::read_file(g_dir / "log.txt").find("The normal build had errors") != std::string::npos);
     }},
     {"two_at_once", [] {
         // the second run would delete the builds of the first
@@ -686,6 +816,7 @@ int main(int argc, char** argv) {
     g_program = argv[1];
     g_project = argv[2];
     g_dir = fs::path(argv[3]) / argv[4];
+    if (fs::exists(g_dir)) rsob::run({{"chmod", "-R", "u+rwx", g_dir.string()}, {}, {}, {}, 0});  // some tests lock folders
     fs::remove_all(g_dir);
     fs::create_directories(g_dir);
     try {
