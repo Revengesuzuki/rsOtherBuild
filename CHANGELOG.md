@@ -1,5 +1,16 @@
 # Changelog
 
+## 3.0.0
+
+There is a ninth setting, `other-machine`. It builds the project for the other kind of machine, ARM on x86-64 and x86-64 on ARM, and runs the tests in QEMU. That shows what no compiler flag can imitate: what becomes of a number that does not fit into an `int`, the digits of a `long double`, and code that has a branch of its own for each machine.
+
+- A test is only reported if it passes in QEMU for the machine at hand as well. So what QEMU can't do, or does wrong for both, is not taken for a difference between the machines.
+- If the same test fails with another setting too, such as `unsigned-char`, the report says so.
+- The setting needs `qemu-user-static` and `g++-aarch64-linux-gnu`, or `g++-x86-64-linux-gnu` on ARM. Without them it is listed as not available. With `--strict` that makes the exit code 3, so install them or add `--skip other-machine`.
+- Tests take many times longer in QEMU. `--skip other-machine` saves that time.
+- In the JSON there are three new kinds, `beyond the emulator`, `not emulated` and `built with a sanitizer`, and for each finding `emulator_passed` and `also_with`.
+- QEMU on x86-64 does not show mistakes in the order of memory accesses between threads.
+
 ## 2.0.0
 
 There is an eighth setting, `other-library`. It builds the project with Clang and libc++, the C++ standard library of macOS, FreeBSD and Android, and shows which tests rely on something that only libstdc++ does: the order in a `std::unordered_map`, where `std::sort` leaves equal elements, the numbers of a `std::uniform_int_distribution`.

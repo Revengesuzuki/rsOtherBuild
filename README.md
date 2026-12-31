@@ -9,7 +9,7 @@ while ((c = fgetc(f)) != EOF) { /* ... */ }
 
 On an ordinary PC this loop ends. On ARM Linux, where plain `char` is unsigned, it never does. The C++ standard allows both. A test suite that only ever runs with one compiler, on one kind of machine, has no way to notice.
 
-rsOtherBuild takes a CMake project and builds it again under eight other settings. It runs the CTest suite you already have in each build, and names the tests that pass normally and break under one of them. Then it looks for the source file behind each:
+rsOtherBuild takes a CMake project and builds it again under nine other settings. It runs the CTest suite you already have in each build, and names the tests that pass normally and break under one of them. Then it looks for the source file behind each:
 
 ```console
 $ rsotherbuild example
@@ -23,6 +23,7 @@ Normal build with g++ (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0: 2 tests pass twic
   other-library   no difference in 2 tests
   reverse-init    no difference in 2 tests
   no-asserts      no difference in 2 tests
+  other-machine   1 test hangs only here
 
 read_settings hangs with unsigned-char
   normal build: passed 3 of 3, up to 0.0 s
@@ -31,7 +32,16 @@ read_settings hangs with unsigned-char
   run it again: ctest --test-dir /tmp/t/rsotherbuild-work/unsigned-char/build -j 1 --timeout 30 -R '^read_settings$' --output-on-failure
   what was changed: compiler flags -funsigned-char
 
-1 difference found.
+read_settings hangs with other-machine
+  normal build: passed 3 of 3, up to 0.0 s
+  under QEMU on this kind of machine: passed 3 of 3, up to 0.0 s
+  other-machine: stopped after 30 s, 3 of 3
+  it fails with unsigned-char too, which may already be the whole reason
+  run it again: env QEMU_LD_PREFIX=/usr/aarch64-linux-gnu ctest --test-dir /tmp/t/rsotherbuild-work/other-machine/build -j 1 --timeout 30 -R '^read_settings$' --output-on-failure
+  other-machine: aarch64-linux-gnu-g++-13 (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0 for aarch64, tests run in qemu-aarch64 version 8.2.2 (Debian 1:8.2.2+ds-0ubuntu1.20)
+  what was changed: environment QEMU_LD_PREFIX=/usr/aarch64-linux-gnu, compiler /usr/bin/aarch64-linux-gnu-g++-13
+
+2 differences found.
 ```
 
 You don't change your tests or link anything into them.
@@ -42,13 +52,15 @@ You don't change your tests or link anything into them.
 
 Linux with glibc, on x86-64 and on 64-bit ARM. It does not build on Windows or macOS.
 
-You need CMake 3.21 or newer, and GCC or Clang for your project. Three settings need more: `other-compiler` wants both GCC and Clang, `other-library` wants Clang and libc++, and `reverse-init` wants LLD. Without them those are listed as not available and the rest still runs. On Ubuntu this installs everything:
+You need CMake 3.21 or newer, and GCC or Clang for your project. Four settings need more: `other-compiler` wants both GCC and Clang, `other-library` wants Clang and libc++, `reverse-init` wants LLD, and `other-machine` wants a cross compiler and QEMU. Without them those are listed as not available and the rest still runs. On Ubuntu this installs everything:
 
 ```sh
-sudo apt install cmake ninja-build g++ clang lld libc++-dev libc++abi-dev
+sudo apt install cmake ninja-build g++ clang lld libc++-dev libc++abi-dev qemu-user-static
+sudo apt install g++-aarch64-linux-gnu   # on an x86-64 machine
+sudo apt install g++-x86-64-linux-gnu    # on an ARM machine
 ```
 
-It was tested with GCC 13, Clang 18.1, LLD 18, libc++ 18 and CMake 3.28 and 3.31 on Ubuntu 24.04. On ARM the full test suite passes on a GitHub runner, and three real projects were checked under emulation.
+It was tested with GCC 13, Clang 18.1, LLD 18, libc++ 18, QEMU 8.2 and CMake 3.28 and 3.31 on Ubuntu 24.04. On ARM the full test suite passes on a GitHub runner, and three real projects were checked under emulation.
 
 ## Install and run
 
@@ -57,8 +69,8 @@ It was tested with GCC 13, Clang 18.1, LLD 18, libc++ 18 and CMake 3.28 and 3.31
 Each [release](https://github.com/Revengesuzuki/rsOtherBuild/releases) has an archive for x86-64 and one for ARM. The program inside is a single file with no libraries to install:
 
 ```sh
-tar xzf rsotherbuild-2.0.0-linux-x86_64.tar.gz
-./rsotherbuild-2.0.0-linux-x86_64/bin/rsotherbuild path/to/project
+tar xzf rsotherbuild-3.0.0-linux-x86_64.tar.gz
+./rsotherbuild-3.0.0-linux-x86_64/bin/rsotherbuild path/to/project
 ```
 
 To build it yourself you need a C++20 compiler:
@@ -69,7 +81,7 @@ cmake --build build
 ./build/rsotherbuild path/to/project
 ```
 
-The folder `example` in this repository holds the small project from the top of this page. It takes about four minutes, because the tool waits several times for a test that never ends.
+The folder `example` in this repository holds the small project from the top of this page. It takes about six minutes, because the tool waits many times for a test that never ends.
 
 Arguments for your project's own CMake go after `--`:
 
@@ -111,14 +123,14 @@ If no test passes at first, the builds are done in a folder inside the copies, b
 
 ### Time
 
-Every setting except `dirty-heap` is a full build. On 53 projects a complete run took about six times as long as the normal build and its two test runs, and that was with two settings fewer. Two options shorten it:
+Every setting except `dirty-heap` is a full build. On 53 projects a complete run took about six times as long as the normal build and its two test runs, and that was with three settings fewer. `other-machine` is the slowest one: tests take many times longer in QEMU, and the first test that differs there costs one more build. Two options shorten it:
 
-- `--fast` first puts every setting that only adds flags into one build. `other-compiler`, `other-library` and `no-asserts` still get their own. If all tests pass in the shared build, its settings are done. If one fails, they are built one by one as usual, so a finding still names one setting. It cut the time by 48% on eight projects without a finding. With a finding it takes longer than a normal run. Two settings could in theory hide each other's effect in the shared build, which is why it is not the default.
+- `--fast` first puts every setting that only adds flags into one build. `other-compiler`, `other-library`, `other-machine` and `no-asserts` still get their own. If all tests pass in the shared build, its settings are done. If one fails, they are built one by one as usual, so a finding still names one setting. It cut the time by 48% on eight projects without a finding. With a finding it takes longer than a normal run. Two settings could in theory hide each other's effect in the shared build, which is why it is not the default.
 - `--ccache` compiles through [ccache](https://ccache.dev). The first run was 16% faster on the same eight projects, a second run on unchanged code 73%.
 
 <picture><source media="(prefers-color-scheme: light)" srcset="docs/images/art/divider-light.webp"><img width="100%" src="docs/images/art/divider-dark.webp" alt=""></picture>
 
-## The eight settings
+## The nine settings
 
 On x86-64:
 
@@ -132,12 +144,15 @@ On x86-64:
 | `other-library` | Clang with libc++, compared with Clang and libstdc++ | reliance on the order in a `std::unordered_map`, on where `std::sort` leaves equal elements, on the numbers a `std::uniform_int_distribution` gives |
 | `reverse-init` | LLD with `--shuffle-sections=.init_array*=-1` | a global that needs another file's global to be ready |
 | `no-asserts` | `-DNDEBUG` | work that is done inside an `assert` |
+| `other-machine` | a build for 64-bit ARM, with its tests run in QEMU | a floating point number that does not fit into an `int`, digits of a `long double`, the sign of `char`, code that was only written for x86 |
 
 `dirty-heap` and `stack-pattern` don't stand for a different platform. They make reads of unset memory visible, and such a read is a mistake everywhere.
 
 `other-library` shows what your tests rely on in libstdc++ that the standard leaves open. macOS, FreeBSD and Android use libc++, so a test that fails here can fail there. libc++ comes with Clang. If your normal build is done with GCC, the tool compares with a second build, by Clang with libstdc++, so that a difference between the compilers isn't blamed on the library. That is the build of `other-compiler` if this setting runs too. A test that already fails in it can't be compared and is counted in the report.
 
 A finished library that was built with libstdc++, for example one from a package, often can't be linked with libc++. Tests that need it are listed and not counted. The same goes for a test that fails and whose program loads both libraries.
+
+`other-machine` builds for the other kind of machine: for ARM on x86-64, and for x86-64 on ARM. If your normal build is done with GCC, it uses the cross compiler of GCC, in the same version if that is installed. Clang can build for both and only borrows the C and C++ libraries that come with that cross compiler. CMake is told that this is a cross build, as with a toolchain file. [More about it](#on-another-machine) is further down.
 
 `no-asserts` is what CMake does by default in a Release build. The other builds leave asserts on, because many test suites are made of them. A test like that checks nothing under `no-asserts` and passes.
 
@@ -161,6 +176,7 @@ A test that finishes quickly and then runs into the time limit under a setting i
 - whose repeats disagree,
 - that was killed, by the system because memory ran out, or by the tool because it printed too much (half a gigabyte, or less on a machine with less than 8 GB of memory),
 - that could not start because a shared library was not found,
+- that also fails in the emulator for this kind of machine, or needs help to be emulated, see [other-machine](#on-another-machine),
 - that fails where part of the build is missing, because it may only miss a program or a file. To find out, the tool runs the suite in a copy of the normal build that lacks the same files, and also those that a failed step has left unfinished. If the test still passes there, it does count.
 
 A test can also be the wrong way round: it fails in the normal build and passes every time under a setting. The report names such a test and the setting, since that often points to the cause. It isn't counted as a finding, because the test fails without this tool too.
@@ -210,13 +226,37 @@ The search links and runs the test again about ten to twenty times for each find
 runs-on: ubuntu-24.04  # or ubuntu-24.04-arm
 steps:
   - uses: actions/checkout@v5
-  - uses: Revengesuzuki/rsOtherBuild@v2.0.0
+  - uses: Revengesuzuki/rsOtherBuild@v3.0.0
     with:
       cmake-args: |
         -DMYLIB_TESTS=ON
 ```
 
-The job fails if there is a finding, and the result appears in the job summary. The inputs `source`, `only`, `skip` and `options` match the command line, and the outputs are `findings` and `report`, the path of the JSON file. For `other-library`, install `libc++-dev` and `libc++abi-dev` in a step before it. Without them that setting is listed as not available. [rsOtherBuild-example](https://github.com/Revengesuzuki/rsOtherBuild-example) is a small project that uses it.
+The job fails if there is a finding, and the result appears in the job summary. The inputs `source`, `only`, `skip` and `options` match the command line, and the outputs are `findings` and `report`, the path of the JSON file. For `other-library`, install `libc++-dev` and `libc++abi-dev` in a step before it, and for `other-machine` `qemu-user-static` and `g++-aarch64-linux-gnu`, or `g++-x86-64-linux-gnu` on an ARM runner. Without them those settings are listed as not available. [rsOtherBuild-example](https://github.com/Revengesuzuki/rsOtherBuild-example) is a small project that uses it.
+
+## On another machine
+
+`unsigned-char` and `fused-math` each imitate one property of ARM. `other-machine` has all of them that an emulator can show. A few examples, with the same source and the same compiler version:
+
+| | x86-64 | ARM |
+|---|---|---|
+| `(int)1e10`, with the number not known to the compiler | -2147483648 | 2147483647 |
+| `(int)NAN`, the same way | -2147483648 | 0 |
+| bits of precision in a `long double` | 64 | 113 |
+
+The standard leaves the first two undefined and the third one open.
+
+An emulator has mistakes and gaps of its own, and a project can do something else when it is built for another machine. So before a test is reported, the tool builds the project once more for the machine it runs on, again as a cross build, and runs the test there in QEMU as well. If it fails there too, it is listed as "beyond the emulator" and not counted.
+
+If the same test also fails with another setting, for example with `unsigned-char`, the report says so. That is probably the reason then, and that setting also looks for the source file. For `other-machine` there is no such search, because object files for two kinds of machine can't be linked together.
+
+What to expect:
+
+- A library that your project does not build itself has to be installed for the other machine too. Without it the project does not configure, or the tests that need it are listed and not counted. The same goes for assembler code that exists for one machine only.
+- Tests that start other programs of the project need an entry for QEMU in the kernel's `binfmt_misc`. On an ordinary Ubuntu the package `qemu-user-static` makes one, in a container it is often missing. Without it such a test is listed as "not emulated" and not counted if it fails.
+- Some projects leave out their tests when they are built for another machine. The report gives the number that did not run.
+- A test that fails in a program with `-fsanitize=undefined` or `-fsanitize=vptr` is listed and not counted. Ubuntu links the C++ library for cross compilers in another way than the one of a real ARM machine, and such a program then never gets past its first check.
+- QEMU does not show what a weaker order of memory accesses does to a program with threads. An x86-64 processor keeps ARM code in a stricter order than ARM itself would. For that you need a real ARM machine.
 
 ## What it can't see
 
@@ -245,6 +285,8 @@ Before its release, version 0.8.0 was tried on 13 projects from GitHub, most of 
 The search for the source file was tried in 11 projects from GitHub with 41 mistakes planted at random places. 40 were reported, by 78 tests in all, and the right file was named each time, or a file that includes the right header. Those mistakes stop the program at once. Later, 47 that only make a function return a wrong value were tried in 14 projects, all on ARM. All were reported, by 139 tests. The right file was named for 138 of them, and none for one test, which was made of 43 files that use the same wrong header.
 
 `other-library` was tried in 9 projects with 24 planted mistakes that depend on the library. 21 were reported. The other three were in tests that did not build with Clang, and were listed as not compared. 9 mistakes that depend on the compiler were not blamed on the library. 12 projects without a planted mistake had no difference.
+
+`other-machine` was tried in 9 projects with 35 planted mistakes that depend on the machine, all on x86-64. All were reported. 12 mistakes that depend on the emulator were not blamed on the machine. In 17 projects without a planted mistake, the first version had two false findings with one cause, a test program built with `-fsanitize=undefined`. Such tests are not counted any more.
 
 [PLAN.md](PLAN.md) has the details of these trials and the measurements behind the choices made here.
 

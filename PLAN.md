@@ -16,6 +16,7 @@ First release target: 10 January 2027. Final release: 23 January 2027.
 | `other-library` | the C++ library libc++ in place of libstdc++, both with Clang | yes |
 | `reverse-init` | globals in different source files are set up in the opposite order | yes |
 | `no-asserts` | `assert` is compiled out, as in a CMake release build | yes |
+| `other-machine` | built for ARM on x86-64 or the other way round, and run in QEMU | yes |
 
 The standard leaves four of these to the compiler: the sign of `char`, fused arithmetic, the order in which arguments are evaluated, and the order in which globals in different files are set up. The two memory settings expose reads of memory nobody wrote, which the standard does not allow in the first place.
 
@@ -32,6 +33,7 @@ The standard leaves four of these to the compiler: the sign of `char`, fused ari
 7. Flags that the user passes come after the flags of a setting, so they win.
 8. Anything that was not checked is never called passed.
 9. A test that fails where part of the setting's build is missing is listed and not counted, unless it passes in a copy of the normal build that lacks the same files. A test that ends with SIGKILL, or whose program finds no shared library, is not counted either. Under `other-library`, neither is one whose program loads both libraries.
+10. Under `other-machine`, a test counts only if it also passes three times in a cross build for the machine at hand, run in QEMU. If the system can't start programs of the other machine, a test that starts another program is not counted. Neither is one whose program has the checks of `-fsanitize=vptr`.
 
 The exit code is 1 when there is at least one finding.
 
@@ -683,9 +685,9 @@ Changed on 31 December 2026. The versions 1.0.0, 2.0.0 and 3.0.0 come one after 
 | 1.0.0 | name the source files behind a finding, see below. Released on 31 December 2026 |
 | 1.0.1 | the fixes of the eighth round |
 | 2.0.0 | a new setting, `other-library`, see below |
-| 3.0.0 | the tests on a real other machine, see below. Not started |
+| 3.0.0 | a new setting, `other-machine`, see below |
 
-Each of the three is released when its tests pass on x86-64 and ARM, when a round of checks over the new code finds nothing, and when the comparison of files before and after a run has been done again with it. It is also tried on real projects first. The aim is to be done by 7 January 2027, 00:00. If that is too short, the checks stay and the version waits.
+Each of the three is released when its feature has been tried on real projects, when its tests pass on x86-64 and ARM, when the archive has run in a clean folder, and when the comparison of files before and after a run has been done again with it. Since 1 January 2027 no more full rounds of checks are asked for before 3.0.0. They come with 3.1. What stops a release is harm to anyone's files or computer, a security hole, or a wrong result of the main feature.
 
 ## The feature of version 1.0.0: which file is it
 
@@ -756,6 +758,51 @@ Mistakes were planted in 9 open source projects from GitHub, one at a time. A `r
 - 12 projects were checked without a planted mistake. None had a difference. So this trial says nothing about how often a real project has such a mistake.
 - Not tried on real projects: finished C++ libraries that were built with libstdc++. Only the samples of the test suite have them.
 
-## The feature of version 3.0.0: a real other machine
+## The feature of version 3.0.0: another machine
 
-`unsigned-char` and `fused-math` imitate two properties of ARM. The rest of the machine is not imitated: a weaker order of memory accesses, other sizes of `long double`, other results when a number does not fit into an integer. Version 3.0.0 will build a project for the other kind of machine with a cross compiler, run its tests there under QEMU, and compare them as it does now. Whatever fails for the emulator's own reasons has to be told apart from a finding.
+`unsigned-char` and `fused-math` imitate two properties of ARM. The rest of the machine is not imitated: other digits of `long double`, other results when a number does not fit into an integer, and code that has a separate branch for each kind of machine. Version 3.0.0 builds a project for the other kind of machine with a cross compiler, runs its tests in QEMU, and compares them as before.
+
+An earlier version of this section also named the weaker order of memory accesses on ARM. That was wrong. The emulated program runs on an x86-64 processor, which keeps the stricter order, so QEMU does not show it.
+
+### What it does
+
+- With GCC, the build uses `aarch64-linux-gnu-g++`, or `x86_64-linux-gnu-g++` on ARM, in the version of the normal compiler if there is one. With Clang, it uses the same Clang and `--target`. CMake gets `CMAKE_SYSTEM_NAME`, `CMAKE_SYSTEM_PROCESSOR` and `CMAKE_CROSSCOMPILING_EMULATOR`.
+- Before anything is built, a small program is tried in QEMU for both machines. If it does not run, or if anything is printed next to its own output, the setting is not available.
+- The first test that differs starts a control build: the compiler of the normal build, set up as a cross build for the machine at hand. A script takes the place of each program there and starts it in QEMU, so that programs which a test starts are emulated too. A test that does not pass three times there is not counted, because the emulator or the cross build may be the reason. The control also shows how slow the emulator is, which decides between a hang and a slow test.
+- The time limit for tests is five times as long as for the other settings.
+- Without an entry in `binfmt_misc`, a program in QEMU can't start another one of its kind. For a test that fails, the tool then has QEMU list the system calls, and does not count the test if it starts a program, or if it is a script. This list is read as it is written and not stored.
+- A test that fails with another setting too is reported with the name of that setting.
+
+There is no search for the source file, since object files for two kinds of machine don't fit together.
+
+What is not noticed: a mistake of QEMU that it makes for one of the two machines only, and a program that is neither made by a target of CMake nor named in the command of the test, since the control build runs that one without QEMU.
+
+### Result
+
+Tried on 1 January 2027, on an x86-64 machine with GCC 13.3 and QEMU 8.2.2. Mistakes were planted in 9 open source projects from GitHub, one at a time, and `other-machine` was the only setting. A `return` was drawn at random, and it gives back a wrong value if `char` is unsigned, if a number that does not fit into an `int` or is no number comes out as on ARM, or if `long double` has other digits. As a counter-check, some gave a wrong value if a system call is missing that QEMU does not have on any machine.
+
+| | Number |
+|---|---|
+| Planted mistakes that depend on the machine | 35 |
+| of these, reported as a finding | 35 |
+| Mistakes that depend on the emulator only | 12 |
+| of these, blamed on the machine | 0 |
+
+17 projects were checked without a planted mistake, with 406 tests that pass in the normal build.
+
+- The first version reported two tests of one project, and both were false. They are built with `-fsanitize=undefined`. Ubuntu links the C++ library for its cross compilers without `-Bsymbolic-functions`. The checks of `-fsanitize=vptr` then call each other until the stack is full. With the library from the ARM packages of the same Ubuntu, a small program with these checks runs. Such tests are not counted any more, and the project was checked again after that.
+- In one project the only test was too slow in the emulator and was listed as such. In another, one of three tests did not run.
+- There was no other difference. So this trial says nothing about how often a real project has such a mistake.
+
+The files before and after a run were compared for 10 sample projects with Ninja and Make and four sets of options, for a read-only one, and for 7 projects from GitHub, 95 runs in all. Nothing changed in the project, next to it, in the home folder or in `/tmp`, apart from the cache of ccache. 23 runs that were stopped at a random moment left no process and no temporary file. With disks of 12 sizes there was no false finding.
+
+Not tried: real projects on an ARM machine, where the tests run as x86-64 programs. Only the test suite and the archive run there, on a GitHub runner. Real projects with Clang as the normal compiler, and on other distributions than Ubuntu 24.04.
+
+## For version 3.1
+
+Known gaps, none of which gives a wrong finding that is known:
+
+- A test program that no target of CMake makes, and that the command of the test does not name, runs without QEMU in the control build.
+- A test that is built with `-fsanitize=undefined` is never counted under `other-machine`, even if it fails for another reason.
+- The cross compiler can't be named on the command line.
+- A second full round of checks over the code of 3.0.0.
