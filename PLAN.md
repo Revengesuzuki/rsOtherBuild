@@ -492,6 +492,29 @@ Each list is in the order of the SHA-256 of `rsOtherBuild 0.8.0 ` followed by ow
 
 About one in four projects can be used, so the first list may end before 6. There are between 0 and 4 findings, none of them false. The planted mistake is found in every test that starts a program, except in one or two projects that build something in a way of their own.
 
+### Result
+
+41 of the 93 projects were looked at: 17 of the first list and 24 of the second. 13 could be checked, 6 and 7, with 379 tests that pass twice. The seventh had been left out because a library was missing on the machine, and was made up for at the end. 19 do not configure and 9 have no test that passes twice.
+
+1. **Findings:** one, and it is right. With `stack-pattern` a test fails, because it leaves members of a settings object unset that the program then reads. Valgrind reports the same read in the normal build. With the object set to zero the test passes under the setting. One more test was listed as unsteady, and it is: it also failed once in a normal build.
+2. **Planted mistake:** found in 374 of 378 tests. The other four are marked as expected to fail and only compare files, so they are right to pass. The unsteady test is not in this count.
+3. **Reach:** each of the five settings that change flags or the compiler was on every command for C and C++ files, although 7 of the 13 projects throw away `CMAKE_CXX_FLAGS`. Every program in the `reverse-init` builds was linked by LLD.
+4. **Source folder:** two projects had changes there. One writes two files each time it configures, also without the tool. In the other a Python script of its tests left its cache.
+
+The prediction was right about the findings. Rather more projects could be used than one in four.
+
+The trial did not test the first of the two changes. None of the 13 projects overwrites the flags and also ignores the build type that it is asked for. The other 52 projects were then only configured, to look for some that do. One does, and it has no tests. Three more ignore only the build type, and none of the three had a test that passes twice. So that change is still only shown on the project it came from and in the test suite. The same goes for `DEPENDS`: no test here used up a file that another one makes.
+
+### What changed because of it
+
+The projects that were left out showed more than the ones that were checked. Each change started with a test that failed.
+
+- **Ninja:** three projects had no passing test because Ninja refused the whole plan. In two an input was missing, in one two steps make the same file. Ninja then builds nothing or stops early, where Make builds whatever it can. The tool now uses Make in that case. Two of the three can be checked with it, without a finding.
+- **Build folder:** one project's test passes with plain CTest and never did with the tool. It opens a file in `..`, which only works if the build folder lies in the source folder. If no test passes at first, each build now gets its own copy of the source and is done inside it. The project can be checked now, without a finding. If only some of the tests need this, they are still listed as failing in the normal build.
+- **Report:** a line said "no difference in 0 tests" where no test was left to compare. And the reason was empty when Ninja stopped over the plan.
+
+These results are not blind. The whole test suite was also run without Ninja. One test expected a file that Make deletes after a failed step, and it now allows for that.
+
 ## ARM
 
 Compilers were asked, not only their manuals. On 64-bit ARM Linux with GCC 13 and Clang 18:
@@ -501,6 +524,8 @@ Compilers were asked, not only their manuals. On 64-bit ARM Linux with GCC 13 an
 - GCC evaluates function arguments from left to right there, and from right to left on x86-64. `other-compiler` therefore can't find that mistake on ARM.
 
 On 26 December 2026 all 23 tests passed on ARM twice: in an Ubuntu 24.04 system under QEMU, and on GitHub's `ubuntu-24.04-arm` runner, where the action also found all seven planted mistakes. Three of the 23 projects were run under QEMU as well, 91 tests in all, and none differed.
+
+On 31 December 2026 the 45 tests of what will be version 0.8.0 ran on ARM under emulation only: QEMU ran the programs of an Ubuntu 24.04 system for ARM one by one, on an x86-64 machine. 44 passed. `build_timeout` failed, because the build it wants to be done in 8 seconds took longer while another test ran beside it. It passed alone. The time limit of the tests was raised from 10 to 50 minutes for this. This version has not run on a real ARM machine yet.
 
 ## macOS
 

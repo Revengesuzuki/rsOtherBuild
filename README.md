@@ -46,7 +46,7 @@ You need CMake 3.21 or newer, and GCC or Clang for your project. Two settings ne
 sudo apt install cmake g++ clang lld
 ```
 
-It was tested with GCC 13, Clang 18.1, LLD 18 and CMake 3.28 and 3.31 on Ubuntu 24.04. On ARM the full test suite passes on a GitHub runner, and three real projects were checked under emulation.
+It was tested with GCC 13, Clang 18.1, LLD 18 and CMake 3.28 and 3.31 on Ubuntu 24.04. On ARM the test suite of version 0.7.0 passes on a GitHub runner, and three real projects were checked under emulation. What came after version 0.7.0 has only run on ARM under emulation.
 
 ## Install and run
 
@@ -87,7 +87,7 @@ Tests have to be registered with CTest. If a project calls `enable_testing()` on
 
 Builds go to `rsotherbuild-work` in the current folder. Trees with nothing to look at are deleted at the end. Until then each one needs as much space as a normal build. `--drop-objects` deletes the object files after each build, before the tests run. On 11 projects the most space in use at once fell to between 42% and 99%, with 72% in the middle. A test that starts a build of its own then has to compile everything again.
 
-The tool does not write to your source folder, though your own CMake files and tests might. Some projects put their programs there, in a folder such as `bin`. Every build would then overwrite the programs of the last one, so each build gets its own copy of the source folder, without build folders that lie in it.
+The tool does not write to your source folder, though your own CMake files and tests might. Some projects put their programs there, in a folder such as `bin`. Every build would then overwrite the programs of the last one, so each build gets its own copy of the source folder, without build folders that lie in it. The same is tried when no test passes at first: some tests look for their files in `..` and only pass if the build folder lies in the source folder. The builds are then done inside the copies.
 
 `rsotherbuild --help` lists the other options, among them `--only`, `--skip`, `--json` and `--test-timeout`.
 
@@ -196,7 +196,9 @@ What it misses was tried on two lists of projects that had once fixed a mistake 
 
 What it reports for no reason was tried on projects picked by a fixed rule. In the first 12, version 0.5.0 reported 21 differences. 20 were false and had one cause, a program that LLD could not link. The cause of the last one was not found. In the next 13, version 0.6.0 reported two. One was a mistake with the sign of `char`, the other was false, because a program did not find its library. Neither of these two known causes is counted any more.
 
-Ten more projects put their programs into their source folder. Version 0.7.0 reported one difference there, again a mistake with the sign of `char`. A mistake planted in all ten was missed in two of them for reasons that are fixed on `main` and come with version 0.8.0. PLAN.md has the details.
+Ten more projects put their programs into their source folder. Version 0.7.0 reported one difference there, again a mistake with the sign of `char`. A mistake planted in all ten was missed in two of them for reasons that are fixed on `main` and come with version 0.8.0.
+
+The code on `main` was then tried on 13 projects from GitHub, most of them with compiler flags of their own. It reported one difference, a settings object with members nobody had set. A planted mistake was reported by every test that could show it. Three more projects could not be checked for reasons that lay in the tool, and can be now.
 
 [PLAN.md](PLAN.md) has the details of these trials and the measurements behind the choices made here.
 

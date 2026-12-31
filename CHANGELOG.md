@@ -5,7 +5,10 @@
 - A test that fails where part of the build is missing could still be a false finding: a failed build step had left a file behind that was there but not right. Such files now count as missing.
 - Settings also reach projects that overwrite `CMAKE_CXX_FLAGS` and choose their own build type. Before, four of the seven were "not applied" there.
 - When a test is repeated alone, the tests that it names under `DEPENDS` run along. Before, a test that uses up what another one makes was called unsteady.
-- PLAN.md has a trial on projects that put their programs into the source folder.
+- A project in which no test passes at first is tried again with each build inside its own copy of the source. Before, tests that look for their files in `..` could not be checked at all.
+- If Ninja refuses a project, for example because one input is missing, the project is built with Make. Ninja builds nothing in that case.
+- The report no longer says "no difference in 0 tests", and it gives the reason if Ninja or Make stops over the build plan.
+- PLAN.md has two new trials, one on projects that put their programs into the source folder and one on projects with compiler flags of their own.
 
 ## 0.7.0
 
