@@ -205,6 +205,8 @@ private:
         auto args = cmake_arguments(o_.cmake_args);
         work_ = fs::absolute(o_.work).lexically_normal();
         if (!work_.has_filename()) work_ = work_.parent_path();
+        // CMake takes the part of the path up to a semicolon for a file of its own, and overwrites it.
+        if (work_.string().find(';') != std::string::npos) throw std::runtime_error("CMake can't build in " + work_.string() + ", because of the semicolon. Pick another folder with --work.");
         // Build folders are deleted without asking, so nothing of the user's may lie in the work folder.
         const fs::path project = fs::canonical(o_.source), real_work = fs::weakly_canonical(work_);
         if (std::mismatch(real_work.begin(), real_work.end(), project.begin(), project.end()).first == real_work.end())

@@ -3,6 +3,7 @@
 #include <fcntl.h>
 #include <signal.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <chrono>
@@ -17,8 +18,21 @@ namespace {
 
 volatile sig_atomic_t g_child = 0;
 
+// Ninja starts each step in a process group of its own and stops them all if it is asked to end. So the group
+// of `pid` is asked first, and killed if it is still there after three seconds. Also runs in a signal handler.
+void stop_group(pid_t pid) {
+    kill(-pid, SIGTERM);
+    const timespec nap = {0, 20'000'000};
+    for (int i = 0; i < 150; ++i) {
+        waitpid(pid, nullptr, WNOHANG);
+        if (kill(-pid, 0) != 0) return;
+        nanosleep(&nap, nullptr);
+    }
+    kill(-pid, SIGKILL);
+}
+
 void on_signal(int sig) {
-    if (g_child > 0) kill(-static_cast<pid_t>(g_child), SIGKILL);
+    if (g_child > 0) stop_group(static_cast<pid_t>(g_child));
     _exit(128 + sig);
 }
 
@@ -80,20 +94,21 @@ Exit run(const Command& c) {
     int status = 0;
     auto nap = std::chrono::milliseconds(1);
     while (true) {
-        pid_t w = waitpid(pid, &status, c.timeout > 0 ? WNOHANG : 0);
-        if (w == pid) break;
-        if (w < 0 && errno != EINTR) { status = 127 << 8; break; }
+        // the child is left as a zombie at first, so that its number can't go to a process that is not ours
+        siginfo_t done {};
+        const int w = waitid(P_PID, static_cast<id_t>(pid), &done, WEXITED | WNOWAIT | (c.timeout > 0 ? WNOHANG : 0));
+        if (w == 0 && done.si_pid == pid) break;
+        if (w < 0 && errno != EINTR) break;
         if (c.timeout > 0 && clock::now() > end) {
             r.timed_out = true;
-            kill(-pid, SIGKILL);
-            waitpid(pid, &status, 0);
             break;
         }
         if (c.timeout > 0) std::this_thread::sleep_for(nap);
         if (nap < std::chrono::milliseconds(50)) nap *= 2;
     }
-    // anything the child left behind in its group
-    kill(-pid, SIGKILL);
+    if (r.timed_out) stop_group(pid);
+    else kill(-pid, SIGKILL);  // anything the child left behind in its group
+    if (waitpid(pid, &status, 0) != pid) status = 127 << 8;
     g_child = 0;
     r.code = WIFEXITED(status) ? WEXITSTATUS(status) : WIFSIGNALED(status) ? 128 + WTERMSIG(status) : -1;
     return r;
