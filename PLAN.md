@@ -526,6 +526,35 @@ Projects of the list above, Ubuntu packages and projects that put their programs
 
 Prediction: every setting reaches the projects of the first list, and the planted mistake is found in every test that starts a program. In the second list no test is called unsteady because it was repeated alone.
 
+### Result
+
+**type and flags:** 32 of the 94 projects count, 49 do not configure. The first four that count were tried, and three of them could be checked, with 22 tests that pass twice.
+
+- In one project all settings reach the code, and the planted mistake was found in both of its tests.
+- One names Clang as its compiler itself. The flags reach it. The first report said "no difference" for `other-compiler`, though Clang built both times. That was wrong and is fixed in version 0.8.0. The planted mistake stopped this build, because the project runs its test programs while it builds to ask them for their tests. It has errors in the normal build too, so the report says "did not build" and there is no finding.
+- One also sets the flags of its build type. No flag gets through there, and the report says "not applied" for five settings. The prediction was wrong here.
+
+**used up:** two of the 57 projects count.
+
+- In the first, one test fails every time if CTest repeats it alone, and passes every time if the tests under its `DEPENDS` run along, as the tool does it. The planted mistake could not show more, because the test is a script that goes on when a program crashes.
+- In the second, the planted mistake was reported for 66 of the 74 tests that ran, among them the one that CTest can't repeat alone, and for the build itself. The other eight only make or delete folders. The other tests of the project did not run, since the test programs crash when they are asked for their list.
+
+No test of the two was called unsteady for being repeated alone. There were no findings without the plant. The second project was run without it for `dirty-heap` only, because its tests take three minutes.
+
+## Checks before version 3.0.0
+
+The first round was on 31 December 2026. All source files, the action and the commands of the README were gone through. Each mistake was shown by a test before it was fixed.
+
+- The tool could delete or overwrite files that are not its own: if the project was a copy kept in the work folder, or if there was a link in the work folder.
+- With `.` in `PATH`, a file in the current folder ran in place of `cmake` or a compiler.
+- Two runs in the same work folder deleted each other's builds.
+- Links in a project could lead out of the copies and back into the project.
+- Messages of the linker in another language were not understood.
+
+The parts that read XML, JSON, compile commands and logs ran on 7.3 million random inputs with the address and undefined behaviour checkers, without a crash. The test suite ran with these checkers too. These were also tried: an empty, a broken and a random 5 MB `CMakeLists.txt`, folder names with spaces, quotes and semicolons, a test that prints 600 MB, 3000 failing tests, and a test that deletes its own build folder. The tool used 1 GB of memory for the 600 MB test, everything else was as it should be.
+
+A round only counts if it finds nothing, so this one does not count.
+
 ## ARM
 
 Compilers were asked, not only their manuals. On 64-bit ARM Linux with GCC 13 and Clang 18:

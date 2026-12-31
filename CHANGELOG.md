@@ -1,5 +1,12 @@
 # Changelog
 
+## Next version (not released yet)
+
+- A second run in a work folder that is in use stops at once. Before, it deleted the builds of the first one.
+- Where each build has its own copy of the source folder, links of the project that lead into that folder now lead into the copy. Before, such builds could overwrite each other's programs in the project itself. Links that lead out of the folder go on working.
+- Compilers and linkers are asked for English messages, and colours in their output are ignored. The tool looks for certain words there, so it could miss the reason for a failed build in another language.
+- Control characters in the names of tests are left out of the report.
+
 ## 0.8.0
 
 - A test that fails where part of the build is missing could still be a false finding: a failed build step had left a file behind that was there but not right. Such files now count as missing.
