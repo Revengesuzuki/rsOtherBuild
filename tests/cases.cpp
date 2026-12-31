@@ -560,6 +560,69 @@ static const std::map<std::string, std::function<void()>> cases = {
         EXPECT(g.text.find("not from rsotherbuild") != std::string::npos);
         EXPECT_EQ(rsob::read_file(theirs / "notes.txt"), "keep me\n");
     }},
+    {"work_folder", [] {
+        // a link in the work folder must not lead a delete or a write to someone else's files
+        const fs::path theirs = g_dir / "theirs", work = g_dir / "work";
+        auto put = [](const fs::path& p) { fs::create_directories(p.parent_path()); std::ofstream(p) << "keep me\n"; };
+        for (const char* name : {"logs", ".rsotherbuild", ".gitignore", "heap-probe.c"}) {
+            fs::remove_all(theirs);
+            fs::remove_all(work);
+            put(theirs / "notes.txt");
+            put(work / ".rsotherbuild");
+            fs::remove(work / name);
+            const bool folder = std::string(name) == "logs";
+            fs::create_symlink(folder ? theirs : theirs / "notes.txt", work / name);
+            EXPECT_EQ(check("clean", {"--only", "dirty-heap"}).code, 2);
+            EXPECT_EQ(rsob::read_file(theirs / "notes.txt"), "keep me\n");
+        }
+        // checking a copy that an earlier run has kept must not delete it
+        fs::remove_all(work);
+        put(work / ".rsotherbuild");
+        const std::string original = g_project;
+        const fs::path kept = work / other_char / "source";
+        fs::create_directories(kept.parent_path());
+        fs::copy(original, kept, fs::copy_options::recursive);
+        for (const fs::path& p : {kept, kept.parent_path() / "." / "source" / ""}) {
+            g_project = p.string();
+            Got g = check("clean", only_char);
+            EXPECT_EQ(g.code, 2);
+            EXPECT(fs::exists(kept / "CMakeLists.txt"));
+        }
+        // nor may the project itself be the work folder
+        fs::remove_all(work);
+        fs::copy(original, work, fs::copy_options::recursive);
+        put(work / ".rsotherbuild");
+        put(work / "normal/mine.txt");
+        g_project = work.string();
+        EXPECT_EQ(check("clean", only_char).code, 2);
+        EXPECT(fs::exists(work / "normal/mine.txt"));
+        g_project = original;
+        // a slash at the end changes nothing
+        EXPECT_EQ(check("clean", {"--only", other_char, "--work", work.string() + "2/"}).code, 0);
+        EXPECT(!fs::exists(work.string() + "2/normal"));
+        // what a test has made read-only is still deleted, so that the next run starts afresh
+        fs::remove_all(work);
+        EXPECT_EQ(check("read_only", only_char).code, 0);
+        EXPECT(!fs::exists(work / "normal"));
+        EXPECT(!fs::exists(work / other_char));
+    }},
+    {"program_in_current_folder", [] {
+        // with "." or an empty entry in PATH, a file of the project could stand in for cmake or a compiler
+        const fs::path here = g_dir / "here";
+        fs::create_directories(here);
+        for (const char* name : {"cmake", "ctest", "g++", "gcc", "ninja", "clang++", "ld.lld"}) {
+            std::ofstream(here / name) << "#!/bin/sh\ntouch \"" << (g_dir / "ran").string() << "\"\nexit 1\n";
+            fs::permissions(here / name, fs::perms::owner_all);
+        }
+        const std::string path = std::getenv("PATH");
+        for (const std::string& p : {".:" + path, ":" + path, "./:" + path}) {
+            fs::path json = g_dir / "r.json";
+            fs::remove(json);
+            int code = rsob::run({{g_program, g_project, "--only", other_char, "--only", "other-compiler", "--work", (g_dir / "work").string(), "--json", json.string(), "--", "-DCASE=clean"}, {{"PATH", p}, {"CXX", "g++"}, {"CC", "gcc"}}, here, g_dir / "log.txt", 0}).code;
+            EXPECT_EQ(code, 0);
+            EXPECT(!fs::exists(g_dir / "ran"));
+        }
+    }},
     {"markdown", [] {
         fs::path md = g_dir / "summary.md";
         std::ofstream(md) << "before\n";
