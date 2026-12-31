@@ -574,6 +574,13 @@ And these gave a wrong result or stopped the run:
 
 The test suite has 7 new cases for these. It passes as an ordinary user with Ninja and with Make, and with the address and undefined behaviour checkers. Four projects from GitHub were checked with the changed program, and it changed nothing in their folders. The CMake file of one of them renames a header of its own there.
 
+The third round followed at once and found two more, so it does not count:
+
+- With a semicolon in the path of the work folder, CMake takes the part before it for a path of its own. A file of that name was replaced. The tool now refuses such a folder.
+- Steps that Ninja had started ran on after `--build-timeout` or an interrupted run.
+
+It tried 17 unusual names for the project folder, about 50 command lines with wrong or extreme values, and runs that were stopped in the middle. If the tool itself is killed with SIGKILL, what it has started runs on, and a new run in the same work folder can mix with it. That was left as it is.
+
 Two ways remain in which a run can change the source folder, and the README names both: the project's own CMake files and tests, and with Make a custom command that writes there.
 
 ## ARM

@@ -1,9 +1,11 @@
 # Changelog
 
-## Next version (not released yet)
+## 0.8.2
 
 - `-B`, `-S` and a folder among the arguments for CMake are refused. Before, `-- -B build` or `-- build` made the tool configure and build in that folder, which could be one of yours.
 - Programs that you have built into the source folder yourself are no longer replaced by those of the normal build. Projects that put programs there are now noticed before the first build and not after it.
+- A work folder with a semicolon in its path is refused. CMake takes the part before the semicolon for a path of its own, and could replace a file of that name.
+- Steps of a build that Ninja had started are stopped too when `--build-timeout` is over or the run is interrupted. Before, they ran on.
 - More links of a project are followed properly where each build has its own copy: links that go out of the project and back in, links over a second name of its folder, and a link named `build` that leads nowhere yet. Before, builds could write to the place behind such a link, or a file was not found.
 - A project folder among the arguments for CMake is replaced by the copy if it stands at the end, and no longer inside another path that contains the same names.
 - The normal build is put back after a test has left a folder in it that is read-only. Before, the run ended there.

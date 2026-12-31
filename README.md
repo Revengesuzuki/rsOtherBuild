@@ -55,8 +55,8 @@ It was tested with GCC 13, Clang 18.1, LLD 18 and CMake 3.28 and 3.31 on Ubuntu 
 Each [release](https://github.com/Revengesuzuki/rsOtherBuild/releases) has an archive for x86-64 and one for ARM. The program inside is a single file with no libraries to install:
 
 ```sh
-tar xzf rsotherbuild-0.8.1-linux-x86_64.tar.gz
-./rsotherbuild-0.8.1-linux-x86_64/bin/rsotherbuild path/to/project
+tar xzf rsotherbuild-0.8.2-linux-x86_64.tar.gz
+./rsotherbuild-0.8.2-linux-x86_64/bin/rsotherbuild path/to/project
 ```
 
 To build it yourself you need a C++20 compiler:
@@ -89,7 +89,7 @@ Tests have to be registered with CTest. If a project calls `enable_testing()` on
 
 Builds go to `rsotherbuild-work` in the current folder. Trees with nothing to look at are deleted at the end. Until then each one needs as much space as a normal build. `--drop-objects` deletes the object files after each build, before the tests run. On 11 projects the most space in use at once fell to between 42% and 99%, with 72% in the middle. A test that starts a build of its own then has to compile everything again.
 
-Checking a project runs its CMake files and its tests several times, with your rights. So only check projects that you would build yourself. The work folder has to be new, empty or from an earlier run, and must not contain the project.
+Checking a project runs its CMake files and its tests several times, with your rights. So only check projects that you would build yourself. The work folder has to be new, empty or from an earlier run, and must not contain the project. Its path can't have a semicolon in it.
 
 The tool does not write to your source folder, though your own CMake files and tests might. Some projects put their programs there, in a folder such as `bin`. Every build would then overwrite the programs of the last one, so each build gets its own copy of the source folder, without build folders that lie in it. The tool notices this before the first build, so programs that are already there stay as they are. If a custom command writes into the source folder, only Ninja tells it beforehand. The same is tried when no test passes at first: some tests look for their files in `..` and only pass if the build folder lies in the source folder. The builds are then done inside the copies.
 
@@ -172,7 +172,7 @@ A difference is not always a bug in your program. The test itself may be too str
 runs-on: ubuntu-24.04  # or ubuntu-24.04-arm
 steps:
   - uses: actions/checkout@v5
-  - uses: Revengesuzuki/rsOtherBuild@v0.8.1
+  - uses: Revengesuzuki/rsOtherBuild@v0.8.2
     with:
       cmake-args: |
         -DMYLIB_TESTS=ON
