@@ -162,7 +162,8 @@ std::string finding_json(const Finding& f) {
 }  // namespace
 
 std::string text_report(const Report& r) {
-    if (!r.error.empty()) return r.error + "\n";
+    // names of tests and the like come from the project and may hold control characters
+    if (!r.error.empty()) return printable(r.error) + "\n";
     std::string out = normal_line(r) + "\n";
     for (const auto& t : r.baseline.unsteady) out += "  unsteady, left out: " + t + "\n";
     if (r.normal_incomplete) out += "  it had build errors: " + r.normal_error + "\n";
@@ -187,12 +188,12 @@ std::string text_report(const Report& r) {
         if (!s.passes_only_here.empty()) out += "\n" + join(s.passes_only_here, ", ") + (s.passes_only_here.size() == 1 ? " fails in the normal build and passes with " : " fail in the normal build and pass with ") + s.setting.name + "\n  what was changed: " + change(s) + "\n";
         if (!s.not_repeated.empty()) out += "\n" + s.setting.name + ", failed once and not repeated: " + join(s.not_repeated, ", ") + "\n";
     }
-    return out + "\n" + summary(r) + "\n";
+    return printable(out + "\n" + summary(r) + "\n");
 }
 
 std::string markdown_report(const Report& r) {
     std::string out = "## rsOtherBuild\n\n";
-    if (!r.error.empty()) return out + plain(r.error) + "\n";
+    if (!r.error.empty()) return printable(out + plain(r.error) + "\n");
     out += plain(summary(r)) + " " + plain(normal_line(r)) + (r.source_copied() ? " " + plain(in_source_line(r)) : "") + "\n\n| Setting | Result |\n|---|---|\n";
     for (const auto& s : r.settings) out += "| `" + s.setting.name + "` | " + plain(result_line(s)) + " |\n";
     if (std::string t = shared_build(r); !t.empty()) out += "\n" + plain(t) + "\n";
@@ -206,7 +207,7 @@ std::string markdown_report(const Report& r) {
             if (!s.note.empty()) out += "- " + plain(s.note) + "\n";
             if (!f.output.empty()) out += "\n" + indent(f.output, "    ");
         }
-    return out;
+    return printable(out);
 }
 
 std::string json_report(const Report& r) {

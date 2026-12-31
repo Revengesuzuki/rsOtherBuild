@@ -62,6 +62,7 @@ struct Tree {
     std::vector<std::string> test_command(double timeout, int test_jobs, const std::string& test) const;
 
     std::filesystem::path log(const std::string& step) const { return logs / (name + "." + step + ".log"); }
+    std::string log_text(const std::string& step) const;
     // Folders of the build that ctest can start from: the top one, or those of a project that
     // calls enable_testing() further down only.
     std::vector<std::filesystem::path> test_folders() const;

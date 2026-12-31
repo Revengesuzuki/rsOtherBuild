@@ -91,6 +91,18 @@ std::string join(const std::vector<std::string>& parts, std::string_view sep) {
     return out;
 }
 
+std::string without_colours(std::string_view s) {
+    std::string out;
+    for (size_t i = 0; i < s.size(); ++i) {
+        if (s[i] == '\x1b' && i + 1 < s.size() && s[i + 1] == '[') {
+            size_t end = s.find_first_not_of("0123456789;", i + 2);
+            if (end != std::string_view::npos && (s[end] == 'm' || s[end] == 'K')) { i = end; continue; }
+        }
+        out += s[i];
+    }
+    return out;
+}
+
 std::string printable(std::string_view s) {
     std::string out;
     for (size_t i = 0; i < s.size();) {

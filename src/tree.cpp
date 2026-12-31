@@ -79,9 +79,11 @@ bool Tree::build() const {
     return e.ok();
 }
 
+std::string Tree::log_text(const std::string& step) const { return without_colours(read_file(log(step))); }
+
 std::string Tree::why(const std::string& step, const std::string& known) const {
     if (late) return "stopped after " + std::to_string(static_cast<int>(build_timeout)) + " s, the limit of --build-timeout";
-    std::string text = read_file(log(step));
+    std::string text = log_text(step);
     if (std::string t = not_about_the_code(text); !t.empty()) return t;
     if (!known.empty()) {
         auto old = split_lines(known), lines = split_lines(text);
@@ -146,7 +148,20 @@ void copy_source(const fs::path& from, const fs::path& to, const fs::path& excep
     fs::create_directories(to);
     for (fs::recursive_directory_iterator it(from), end; it != end; ++it) {
         fs::path below = it->path().lexically_relative(from);
-        if (it->is_symlink()) { fs::copy_symlink(it->path(), to / below); continue; }
+        if (it->is_symlink()) {
+            // A link into the project has to lead into the copy, and one that leads out has to go on working.
+            fs::path target = fs::read_symlink(it->path());
+            auto inside = [](const fs::path& p, const fs::path& folder) { return std::mismatch(folder.begin(), folder.end(), p.begin(), p.end()).first == folder.end(); };
+            const fs::path real = fs::canonical(from), full = (it->path().parent_path() / target).lexically_normal();
+            if (target.is_absolute()) {
+                for (const fs::path& top : {from, real})
+                    if (inside(target.lexically_normal(), top)) { target = (to / target.lexically_normal().lexically_relative(top)).lexically_normal(); break; }
+            } else if (!inside(full, from)) {
+                target = full;
+            }
+            fs::create_symlink(target, to / below);
+            continue;
+        }
         if (it->is_directory()) {
             if (not_source(it->path(), except)) it.disable_recursion_pending();
             else fs::create_directory(to / below);
@@ -169,7 +184,7 @@ void Tree::drop_objects() const {
 
 std::vector<fs::path> Tree::failed_outputs() const {
     std::vector<fs::path> out;
-    for (const auto& line : split_lines(read_file(log("build")))) {
+    for (const auto& line : split_lines(log_text("build"))) {
         if (line.rfind("FAILED: ", 0) != 0) continue;
         for (const auto& word : shell_split(line.substr(8)))
             if (word[0] != '[') out.push_back((dir / word).lexically_normal().lexically_relative(root));

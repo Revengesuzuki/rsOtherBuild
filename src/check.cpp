@@ -1,5 +1,7 @@
 #include "check.h"
 
+#include <fcntl.h>
+#include <sys/file.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -121,6 +123,11 @@ std::string with_other_folder(std::string text, const std::string& from, const s
 class Checker {
 public:
     Checker(const Options& o, const Progress& say) : o_(o), say_(say) {}
+    Checker(const Checker&) = delete;
+    Checker& operator=(const Checker&) = delete;
+    ~Checker() {
+        if (lock_ >= 0) close(lock_);
+    }
 
     Report run() {
         Report r;
@@ -165,6 +172,10 @@ private:
         if (fs::exists(work_))
             for (const auto& e : fs::directory_iterator(work_))
                 if (e.is_symlink()) throw std::runtime_error(e.path().string() + " is a link, and rsotherbuild makes no links there. Delete it or pick another folder with --work.");
+        fs::create_directories(work_);
+        lock_ = open((work_ / marker).c_str(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0644);
+        if (lock_ < 0) throw std::runtime_error("Could not write to " + work_.string());
+        if (flock(lock_, LOCK_EX | LOCK_NB) != 0) throw std::runtime_error(work_.string() + " is in use by another run. Pick another folder with --work.");
         fs::remove_all(work_ / set_aside);  // left behind if the last run was stopped at a bad moment
         fs::create_directories(work_ / "logs");
         std::ofstream(work_ / marker) << "Folder used by rsotherbuild. It can be deleted.\n";
@@ -203,11 +214,13 @@ private:
         base_.jobs = o_.jobs > 0 ? o_.jobs : static_cast<int>(std::max(1u, std::thread::hardware_concurrency()));
         base_.build_timeout = o_.build_timeout;
         base_.keep_objects = !o_.drop_objects;
+        // The logs are searched for English words. There is no translation into English, so compilers use their own words.
+        base_.build_env = {{"LANGUAGE", "en"}};
         if (o_.ccache) {
             base_.launcher = find_program("ccache");
             if (base_.launcher.empty()) throw std::runtime_error("ccache was not found.");
             // the build folders differ only in their name, so let them share results
-            base_.build_env = {{"CCACHE_BASEDIR", work_.string()}, {"CCACHE_NOHASHDIR", "1"}};
+            base_.build_env.insert(base_.build_env.end(), {{"CCACHE_BASEDIR", work_.string()}, {"CCACHE_NOHASHDIR", "1"}});
         }
     }
 
@@ -262,7 +275,7 @@ private:
 
     // The log of the normal build, as if it had been done in the folder of `t`.
     std::string normal_log_for(const Tree& t) const {
-        std::string text = read_file(base_.log("build"));
+        std::string text = base_.log_text("build");
         return copies_ ? with_other_folder(text, base_.root.string() + "/", t.root.string() + "/") : text;
     }
 
@@ -301,7 +314,7 @@ private:
             return false;
         }
         r.normal_incomplete = !base_.build();
-        if (std::string log = r.normal_incomplete && base_.generator == "Ninja" ? read_file(base_.log("build")) : ""; !ninja_gave_up(log).empty() && not_about_the_code(log).empty() && !find_program("make").empty()) {
+        if (std::string log = r.normal_incomplete && base_.generator == "Ninja" ? base_.log_text("build") : ""; !ninja_gave_up(log).empty() && not_about_the_code(log).empty() && !find_program("make").empty()) {
             base_.generator = "Unix Makefiles";
             remove_logs();
             return normal(r);
@@ -614,7 +627,7 @@ private:
             if (!t.build() && (!normal_incomplete_ || lacks_something(t))) {
                 x.incomplete_build = true;
                 x.error = t.why("build", normal_incomplete_ ? normal_log_for(t) : "");
-                trouble = t.late || !not_about_the_code(read_file(t.log("build"))).empty();
+                trouble = t.late || !not_about_the_code(t.log_text("build")).empty();
                 // On the other kind of machine the same code stops the build. Another compiler has
                 // its own warnings and gaps, so for that one it is not a finding.
                 if (s.id == SettingId::char_sign && !trouble && !normal_incomplete_ && !x.error.empty()) {
@@ -731,6 +744,7 @@ private:
     const Options& o_;
     const Progress& say_;
     fs::path work_;
+    int lock_ = -1;  // on the marker, as long as the work folder is in use
     std::string cc_, cxx_;
     bool clang_ = false;
     bool normal_incomplete_ = false;
