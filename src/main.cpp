@@ -34,6 +34,8 @@ in every build and lists the tests that pass normally and fail only there.
   --build-timeout SEC  limit for each configure and build step (default: none)
   --repeat N           times to repeat a test that differs (default: 3)
   --max-repeat N       tests to repeat per setting (default: 20)
+  --search-time SEC    limit for finding the source files behind the findings of one
+                       setting (default: 600, 0 for no search)
   --cxx, --cc PATH     compilers of the normal build
   --other-cxx, --other-cc PATH
                        compilers for the other-compiler setting
@@ -120,6 +122,7 @@ int run(int argc, char** argv) {
         else if (a == "--build-timeout") o.build_timeout = number(a, value(), 1);
         else if (a == "--repeat") o.repeat = number(a, value(), 1);
         else if (a == "--max-repeat") o.max_repeat_tests = number(a, value(), 1);
+        else if (a == "--search-time") o.search_time = number(a, value(), 0);
         else if (a == "--cxx") o.cxx = value();
         else if (a == "--cc") o.cc = value();
         else if (a == "--other-cxx") o.other_cxx = value();

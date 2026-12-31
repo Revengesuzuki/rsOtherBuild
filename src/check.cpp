@@ -14,6 +14,7 @@
 #include <set>
 #include <stdexcept>
 #include <thread>
+#include <utility>
 
 #include "process.h"
 #include "text.h"
@@ -26,6 +27,7 @@ namespace {
 
 constexpr const char* marker = ".rsotherbuild";
 constexpr const char* set_aside = "normal-set-aside";
+constexpr const char* changed_aside = "changed-set-aside";
 
 // Fresh memory from the kernel is zero, so any other value comes from the C library.
 constexpr const char* heap_probe = R"(#include <stdlib.h>
@@ -227,14 +229,18 @@ private:
         // A link could lead the deletes and writes below somewhere else. rsotherbuild makes none here.
         if (fs::exists(work_))
             for (const auto& e : fs::directory_iterator(work_))
-                if (e.is_symlink()) throw std::runtime_error(e.path().string() + " is a link, and rsotherbuild makes no links there. Delete it or pick another folder with --work.");
+                if (e.is_symlink() && !ours(e.path())) throw std::runtime_error(e.path().string() + " is a link, and rsotherbuild makes no links there. Delete it or pick another folder with --work.");
         fs::create_directories(work_);
         lock_ = open((work_ / marker).c_str(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0644);
         if (lock_ < 0) throw std::runtime_error("Could not write to " + work_.string());
         if (flock(lock_, LOCK_EX | LOCK_NB) != 0) throw std::runtime_error(work_.string() + (errno == EWOULDBLOCK ? " is in use by another run." : " is on a file system that can't lock files.") + " Pick another folder with --work.");
-        Tree left;  // behind, if the last run was stopped at a bad moment
-        left.root = work_ / set_aside;
-        make_room(left);
+        for (const auto& e : fs::directory_iterator(work_))
+            if (ours(e.path())) fs::remove(e.path());
+        for (const char* name : {set_aside, changed_aside}) {
+            Tree left;  // behind, if the last run was stopped at a bad moment
+            left.root = work_ / name;
+            make_room(left);
+        }
         fs::create_directories(work_ / "logs");
         std::ofstream(work_ / marker) << "Folder used by rsotherbuild. It can be deleted.\n";
         std::ofstream(work_ / ".gitignore") << "*\n";
@@ -289,6 +295,13 @@ private:
         }
     }
 
+    // The one kind of link that is made here, by find_files(). It stays if the run is stopped then.
+    static bool ours(const fs::path& link) {
+        std::error_code ec;
+        const std::string name = link.filename().string();
+        return fs::is_symlink(fs::symlink_status(link, ec)) && fs::read_symlink(link, ec) == "normal" && std::any_of(all_settings().begin(), all_settings().end(), [&](const Setting& s) { return s.name == name; });
+    }
+
     void drop(const Tree& t) const {
         std::error_code ec;
         if (!fs::exists(work_ / marker) || t.root.parent_path() != work_) return;
@@ -337,7 +350,7 @@ private:
             copy_error_ = e.what();  // the disk may be full, and that is said for this setting only
             return false;
         }
-        if (&t == &base_) t.ask_for_programs();
+        if (&t == &base_) t.ask_for_targets();
         return t.configure();
     }
 
@@ -427,7 +440,8 @@ private:
             return false;
         }
         std::vector<fs::path> elsewhere;
-        auto will_be_made = base_.will_write_into_source(copies_ ? base_.dir : work_, elsewhere);
+        targets_ = base_.read_targets();
+        auto will_be_made = base_.will_write_into_source(targets_, copies_ ? base_.dir : work_, elsewhere);
         if (!elsewhere.empty()) {
             r.error = "The project puts " + elsewhere.front().string() + " outside of its folder. Every changed build would replace that, so nothing was built.";
             return false;
@@ -500,16 +514,8 @@ private:
             // A step that went wrong can leave a file behind that is there but not right.
             for (const auto& f : t.failed_outputs()) here.erase(f);
             std::erase_if(here, [&](const fs::path& f) { return all.count(f) > 0 && other_content(f, whole, t.root); });
-            for (const auto& e : fs::recursive_directory_iterator(whole))
-                if (e.is_directory() && !e.is_symlink()) fs::create_directories(copy.root / e.path().lexically_relative(whole));
-            for (const auto& f : all) {
-                if (here.count(f) == 0) continue;
-                auto type = fs::symlink_status(whole / f).type();
-                if (type == fs::file_type::symlink) fs::copy_symlink(whole / f, copy.root / f);
-                if (type != fs::file_type::regular) continue;
-                fs::copy_file(whole / f, copy.root / f);
-                fs::last_write_time(copy.root / f, fs::last_write_time(whole / f));
-            }
+            std::erase_if(all, [&](const fs::path& f) { return here.count(f) == 0; });
+            copy_build(whole, copy.root, all);
             auto passed = [](const TestResult& r) { return r.outcome == Outcome::passed; };
             auto suite = copy.run_tests({}, o_.test_timeout, o_.test_jobs).value_or(std::vector<TestResult>());
             for (const auto& name : tests) {
@@ -786,6 +792,7 @@ private:
         }
 
         std::vector<Finding> with_gaps;
+        std::map<std::string, std::vector<TestResult>> failures;
         for (const auto& d : diff) {
             if (static_cast<int>(x.findings.size() + x.doubtful.size() + with_gaps.size()) >= o_.max_repeat_tests) {
                 x.not_repeated.push_back(d.name);
@@ -793,6 +800,7 @@ private:
             }
             const auto& a = normal_repeat(d.name);
             auto b = repeat(t, x.setting.env, d.name, limit_);
+            failures[d.name] = b;
             Finding f;
             f.test = d.name;
             f.kind = judge(a, b);
@@ -832,10 +840,310 @@ private:
             auto b = repeat(t, x.setting.env, name, limit_);
             if (std::none_of(a.begin(), a.end(), passed) && std::all_of(b.begin(), b.end(), passed)) x.passes_only_here.push_back(name);
         }
+        find_files(x, t, failures);
         if (this_arch == Arch::x86_64 && s.id == SettingId::contraction && !x.findings.empty()) blame_fusing(x, t);
         finish(x, t);
         return x;
     }
+
+    // Names the source files behind each finding, by linking object files of `t` into a copy of the normal build.
+    void find_files(SettingResult& x, const Tree& t, const std::map<std::string, std::vector<TestResult>>& failures) {
+        if (!x.setting.rebuild || x.setting.id == SettingId::reverse_init || o_.search_time <= 0) return;
+        std::vector<Finding*> open;
+        for (auto& f : x.findings)
+            if (failures.count(f.test) > 0) open.push_back(&f);
+        if (open.empty()) return;
+        auto give_up = [&](const std::string& why) {
+            for (Finding* f : open)
+                if (!f->behind.found() && f->behind.why_not.empty()) f->behind.why_not = why;
+        };
+        if (o_.drop_objects) return give_up("the search needs the object files, and --drop-objects deletes them");
+        say_(x.setting.name + ": looking for the source files behind " + std::to_string(open.size()) + (open.size() == 1 ? " finding" : " findings"));
+        const fs::path normal = work_ / set_aside, changed = work_ / changed_aside;
+        fs::rename(base_.root, normal);
+        fs::rename(t.root, changed);
+        try {
+            Tree copy = base_;
+            copy.name = "mixed";
+            copy_build(normal, copy.root, base_like(normal).files(true));
+            // Object files can hold the name of their build folder. In this copy they have to lead to the copy,
+            // or a test would get programs and libraries from the other build past the search.
+            fs::create_directory_symlink(copy.root.filename(), t.root);
+            Mix mix(*this, x.setting.id, copy, normal, changed, base_.dir.lexically_relative(base_.root), t.dir.lexically_relative(t.root));
+            for (Finding* f : open) f->behind = mix.search(f->test, failures.at(f->test));
+        } catch (const fs::filesystem_error& e) {
+            give_up("no copy of the normal build could be made or changed: " + e.code().message());
+        } catch (const std::runtime_error& e) {
+            give_up(e.what());
+        }
+        std::error_code ec;
+        if (fs::is_symlink(fs::symlink_status(t.root, ec))) fs::remove(t.root, ec);
+        make_room(base_);
+        fs::rename(changed, t.root);
+        fs::rename(normal, base_.root);
+    }
+
+    static Tree base_like(const fs::path& root) {
+        Tree t;
+        t.root = root;
+        return t;
+    }
+
+    // A copy of the normal build in which any of the object files can be the ones of a setting.
+    class Mix {
+    public:
+        Mix(const Checker& c, SettingId setting, const Tree& copy, const fs::path& normal, const fs::path& changed, const fs::path& normal_dir, const fs::path& changed_dir)
+            : c_(c), setting_(setting), copy_(copy), normal_(normal / normal_dir), changed_(changed / changed_dir), end_(now() + c.o_.search_time) {
+            for (auto& o : read_objects(copy.dir)) {
+                if (!fs::is_regular_file(normal_ / o.file) || !fs::is_regular_file(changed_ / o.file) || read_file(normal_ / o.file) == read_file(changed_ / o.file)) continue;
+                // A source file that a program has written differently. Its object is always compiled from what the
+                // copy holds, and the file to name is the one behind that program.
+                const fs::path source = fs::path(o.source).lexically_relative(copy.root);
+                if (!source.empty() && *source.begin() != ".." && c.other_content(source, normal, changed)) continue;
+                objects_.push_back(std::move(o));
+            }
+            made_from_.resize(objects_.size(), From::normal);
+            for (const auto& o : objects_) dates_.push_back(fs::last_write_time(copy_.dir / o.file));
+        }
+
+        Behind search(const std::string& test, const std::vector<TestResult>& failure) {
+            Behind out;
+            // Only what the test's program is made of, if that is enough to make it fail.
+            targets_ = programs_of(test);
+            Parts parts = parts_of(targets_);
+            try {
+                const bool can_cure = setting_ == SettingId::stack_pattern;
+                std::optional<Trial> first;  // with all of `parts` changed
+                auto run = [&](const Parts& changed, const Parts& cured) {
+                    if (first && changed == parts) return *std::exchange(first, std::nullopt);
+                    return trial(changed, can_cure ? cured : Parts(), test, failure);
+                };
+                if (!targets_.empty() && !parts.empty()) {
+                    const Trial narrow = run(parts, {});
+                    if (narrow == Trial::fails) first = narrow;
+                    else targets_.clear();
+                } else {
+                    targets_.clear();
+                }
+                if (targets_.empty()) parts = parts_of({});
+                out.files = parts.size();
+                Search s = answer_of_another(parts, run);
+                if (s.groups.empty()) s = find_groups(parts, run, c_.o_.repeat, can_cure);
+                if (s.groups.empty()) out.why_not = s.why_not + (trouble_.empty() ? "" : ". " + trouble_);
+                else answers_.push_back(s.groups);
+                for (const Parts& g : s.groups) {
+                    out.groups.emplace_back();
+                    for (size_t p : g) out.groups.back().push_back(name_of(p));
+                }
+            } catch (const Stop& s) {
+                out.why_not = s.why;
+            }
+            trouble_.clear();
+            return out;
+        }
+
+    private:
+        struct Stop { std::string why; };
+
+        // Tests often fail for the same reason, so what was found for an earlier one is tried first.
+        Search answer_of_another(const Parts& parts, const Run& run) const {
+            for (const auto& groups : answers_) {
+                Parts rest = parts, all;
+                bool fits = true;
+                auto always = [&](const Parts& p, const Parts& cured, Trial wanted) {
+                    for (int i = 0; i < c_.o_.repeat; ++i)
+                        if (run(p, cured) != wanted) return false;
+                    return true;
+                };
+                for (const Parts& g : groups) {
+                    fits = fits && std::includes(parts.begin(), parts.end(), g.begin(), g.end()) && always(g, {}, Trial::fails);
+                    for (size_t p : g) rest.erase(p);
+                    all.insert(g.begin(), g.end());
+                }
+                // it may take only some of them this time
+                for (const Parts& g : groups)
+                    for (size_t p : g) {
+                        Parts fewer = g;
+                        fewer.erase(p);
+                        fits = fits && (fewer.empty() || run(fewer, {}) != Trial::fails);
+                    }
+                if (fits && always(rest, all, Trial::passes)) return {groups, {}};
+            }
+            return {};
+        }
+
+        // Targets whose program the test starts.
+        std::set<std::string> programs_of(const std::string& test) const {
+            std::set<std::string> out;
+            const auto words = copy_.words_of(test);
+            for (const auto& [id, t] : c_.targets_)
+                for (const auto& file : t.files) {
+                    if (t.type != "EXECUTABLE") continue;
+                    const std::string path = (copy_.dir / file).lexically_normal().string();
+                    for (const auto& w : words) {
+                        const size_t at = w.find(path), end = at + path.size();
+                        if (at != w.npos && (end == w.size() || std::string(" \"';,)").find(w[end]) != std::string::npos)) out.insert(id);
+                    }
+                }
+            return out;
+        }
+
+        // The objects that go into these targets, or all.
+        Parts parts_of(const std::set<std::string>& targets) const {
+            Parts out;
+            std::set<std::string> seen;
+            std::set<fs::path> folders;
+            std::vector<std::string> open(targets.begin(), targets.end());
+            while (!open.empty()) {
+                const std::string id = open.back();
+                open.pop_back();
+                auto it = c_.targets_.find(id);
+                if (it == c_.targets_.end() || !seen.insert(id).second) continue;
+                folders.insert(it->second.objects);
+                add(open, it->second.needs);
+            }
+            for (size_t i = 0; i < objects_.size(); ++i) {
+                bool in = targets.empty();
+                for (fs::path f = objects_[i].file.parent_path(); !in && !f.empty(); f = f.parent_path()) in = folders.count(f) > 0;
+                if (in) out.insert(i);
+            }
+            return out;
+        }
+
+        Trial trial(const Parts& changed, const Parts& cured, const std::string& test, const std::vector<TestResult>& failure) {
+            double left = end_ - now();
+            stop_in_time(left);
+            std::set<fs::path> folders;
+            for (size_t i = 0; i < objects_.size(); ++i)
+                if (const From want = changed.count(i) > 0 ? From::setting : cured.count(i) > 0 ? From::cure : From::normal; want != made_from_[i]) place(i, want, folders);
+            auto command = copy_.build_command();
+            if (!targets_.empty()) {
+                command = {"cmake", "--build", copy_.dir.string(), "-j", std::to_string(copy_.jobs), "--target"};
+                for (const auto& id : targets_) command.push_back(c_.targets_.at(id).name);
+            }
+            const fs::path log = copy_.log("build");
+            for (int round = 0;; ++round) {
+                forget_what_is_made_from(folders);
+                folders.clear();
+                fs::remove(log);
+                left = end_ - now();
+                const Exit e = rsob::run({command, copy_.build_env, {}, log, std::max(1.0, copy_.build_timeout > 0 ? std::min(left, copy_.build_timeout) : left)});
+                if (now() >= end_) stop_in_time(0);
+                if (!e.ok() && !(targets_.empty() && c_.normal_incomplete_)) {
+                    trouble_ = "The build of a mix stopped: " + (e.timed_out ? std::string("it took too long") : first_error(copy_.log_text("build")));
+                    return Trial::other;
+                }
+                // A program that writes source files may have been exchanged. Then those files are written and compiled
+                // again, which is right, but not for the objects that have to come from the setting.
+                size_t again = objects_.size();
+                for (size_t i = 0; i < objects_.size(); ++i) {
+                    std::error_code ec;
+                    const auto date = fs::last_write_time(copy_.dir / objects_[i].file, ec);
+                    if (ec || date == dates_[i]) continue;
+                    dates_[i] = date;
+                    made_again_.insert(i);
+                    if (made_from_[i] == From::normal) continue;
+                    place(i, made_from_[i], folders);
+                    again = i;
+                }
+                if (again == objects_.size()) break;
+                if (round == 3) throw Stop{"the build compiles " + name_of(again) + " again every time, so object files can't be exchanged"};
+            }
+            const auto got = copy_.run_tests({}, c_.limit_, 1, test);
+            TestResult r;
+            bool found = false;
+            for (const auto& x : got.value_or(std::vector<TestResult>()))
+                if (x.name == test && (!found || r.outcome == Outcome::passed)) { r = x; found = true; }
+            if (r.outcome == Outcome::passed) return Trial::passes;
+            return std::any_of(failure.begin(), failure.end(), [&](const TestResult& f) { return f.outcome == r.outcome && f.reason == r.reason; }) ? Trial::fails : Trial::other;
+        }
+
+        void stop_in_time(double left) const {
+            if (left <= 0) throw Stop{"the search took longer than " + std::to_string(static_cast<int>(c_.o_.search_time)) + " s, the limit of --search-time"};
+        }
+
+        enum class From { normal, setting, cure };
+
+        // Compiles a file so that its variables start as zero and not as what the stack holds. Then it does not
+        // read what files built with stack-pattern have left there.
+        void compile_with_zeros(const Object& o, const fs::path& to) const {
+            std::vector<std::string> argv;
+            for (size_t k = 0; k < o.argv.size(); ++k) {
+                const std::string& a = o.argv[k];
+                if (a == "-o" || a == "-MF" || a == "-MT" || a == "-MQ") ++k;
+                else if (a != "-MD" && a != "-MMD") argv.push_back(a);
+            }
+            add(argv, {"-ftrivial-auto-var-init=zero", "-o", to.string()});
+            if (!rsob::run({argv, copy_.build_env, o.folder, {}, std::max(1.0, end_ - now())}).ok()) throw Stop{"a file could not be compiled for a cross-check"};
+        }
+
+        // Puts one version of an object into the copy. `folders` gets the folders it lies in.
+        void place(size_t i, From from, std::set<fs::path>& folders) {
+            const fs::path to = copy_.dir / objects_[i].file;
+            fs::remove(to);
+            // The one of the normal build may be out of date if the build has compiled it again since. If there is
+            // none, it is compiled.
+            if (from == From::cure) compile_with_zeros(objects_[i], to);
+            if (from != From::normal || made_again_.count(i) == 0) {
+                if (from != From::cure) fs::copy_file((from == From::setting ? changed_ : normal_) / objects_[i].file, to);
+                // Ninja compiles a file again if the object is newer than what it has noted about it
+                fs::last_write_time(to, dates_[i]);
+            }
+            for (fs::path f = objects_[i].file.parent_path(); !f.empty(); f = f.parent_path()) folders.insert(f);
+            made_from_[i] = from;
+        }
+
+        // Deletes the programs and libraries that contain objects from these folders, so that they are linked again.
+        void forget_what_is_made_from(const std::set<fs::path>& folders) const {
+            std::set<std::string> ids;
+            for (const auto& [id, t] : c_.targets_)
+                if (folders.count(t.objects) > 0) ids.insert(id);
+            // the objects of an object library go into the targets that need it
+            for (bool more = true; more;) {
+                more = false;
+                for (const auto& [id, t] : c_.targets_)
+                    for (const auto& n : t.needs)
+                        if (auto it = c_.targets_.find(n); ids.count(n) > 0 && it != c_.targets_.end() && it->second.type == "OBJECT_LIBRARY") more |= ids.insert(id).second;
+            }
+            const fs::path root = fs::canonical(copy_.root);
+            for (const auto& id : ids) {
+                const auto& t = c_.targets_.at(id);
+                if (t.type == "OBJECT_LIBRARY") continue;
+                for (const auto& file : t.files) {
+                    // a library with a version is a link to the file with the version in its name
+                    for (fs::path next = copy_.dir / file; !next.empty();) {
+                        const fs::path full = fs::weakly_canonical(next.parent_path()) / next.filename();
+                        if (std::mismatch(root.begin(), root.end(), full.begin(), full.end()).first != root.end()) break;
+                        std::error_code ec;
+                        next = fs::is_symlink(fs::symlink_status(full, ec)) ? full.parent_path() / fs::read_symlink(full, ec) : fs::path();
+                        fs::remove(full);
+                    }
+                }
+            }
+        }
+
+        std::string name_of(size_t i) const {
+            const auto& o = objects_[i];
+            const fs::path file = o.source, below = file.lexically_relative(copy_.source);
+            const bool own = !below.empty() && *below.begin() != "..";
+            std::string out = own ? below.string() : file.string();
+            if (std::count_if(objects_.begin(), objects_.end(), [&](const Object& other) { return other.source == o.source; }) > 1) out += " in " + o.target;
+            return out;
+        }
+
+        const Checker& c_;
+        SettingId setting_;
+        Tree copy_;
+        fs::path normal_, changed_;  // build folders
+        double end_;
+        std::vector<Object> objects_;  // the ones that differ
+        std::vector<fs::file_time_type> dates_;  // that they have in the copy
+        Parts made_again_;  // that the build has compiled in the copy
+        std::vector<From> made_from_;  // what they are in the copy now
+        std::set<std::string> targets_;  // that are built for the current test, empty for all
+        std::vector<std::vector<Parts>> answers_;
+        std::string trouble_;
+    };
 
     // Were the wider CPU instructions enough to break the tests, or did it take fusing?
     void blame_fusing(SettingResult& x, const Tree& fused) {
@@ -871,6 +1179,7 @@ private:
     std::string cc_, cxx_, generator_;
     bool clang_ = false;
     bool normal_incomplete_ = false;
+    Tree::Targets targets_;  // of the normal build
     std::set<fs::path> made_;  // what the normal build made, before its tests ran
     fs::path source_;
     std::vector<std::string> args_;  // for CMake, as the user gave them

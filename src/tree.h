@@ -43,8 +43,8 @@ struct Tree {
     std::string why(const std::string& step, const std::string& known = {}) const;
     // Everything a build has made so far, apart from CMake's and Ninja's own files.
     std::set<std::filesystem::path> made() const;
-    // Every file in the folder, except the object files that drop_objects() would take.
-    std::set<std::filesystem::path> files() const;
+    // Every file in the folder. The object files that drop_objects() would take only on request.
+    std::set<std::filesystem::path> files(bool objects = false) const;
     mutable bool late = false;  // the last of the two was stopped by build_timeout
     // Deletes the object files CMake keeps for linking. Tests run without them, and a later
     // build makes them again.
@@ -55,14 +55,27 @@ struct Tree {
     // with Make, CMake lets such files be deleted.
     std::vector<std::filesystem::path> failed_outputs() const;
 
+    // What CMake says about a target of the project.
+    struct Target {
+        std::string name, type;
+        std::filesystem::path objects;  // the folder for its object files, below `dir`
+        std::vector<std::filesystem::path> files;  // that it makes
+        std::vector<std::string> needs;  // ids of other targets
+    };
+    // By id. Needs ask_for_targets() before configure(), and works once.
+    using Targets = std::map<std::string, Target>;
+    void ask_for_targets() const;
+    Targets read_targets() const;
+
     // Files that the build says it will put into the source folder, relative to that folder. Asks Ninja, or reads
-    // the makefiles and what CMake says about the programs, which needs ask_for_programs() before configure().
+    // the makefiles and `known`, which read_targets() gave.
     // Leaves out the folder `except`. The ones that are neither there nor in `root` go to `elsewhere`.
-    void ask_for_programs() const;
-    std::vector<std::filesystem::path> will_write_into_source(const std::filesystem::path& except, std::vector<std::filesystem::path>& elsewhere) const;
+    std::vector<std::filesystem::path> will_write_into_source(const Targets& known, const std::filesystem::path& except, std::vector<std::filesystem::path>& elsewhere) const;
 
     // Fills in `needs`. CTest runs a fixture along with a single test, but not what its DEPENDS names.
     void read_needs();
+    // The commands of a test and of the ones it depends on, with their arguments.
+    std::vector<std::string> words_of(const std::string& test) const;
     // Runs the whole suite, or only `test` and what it depends on. Empty when ctest left no readable result.
     std::optional<std::vector<TestResult>> run_tests(const Env& env, double timeout, int test_jobs, const std::string& test = {}) const;
     std::vector<std::string> test_command(double timeout, int test_jobs, const std::string& test) const;
@@ -81,6 +94,9 @@ struct Tree {
 // where tools keep things of their own.
 using Files = std::map<std::filesystem::path, std::pair<std::string, std::filesystem::file_time_type>>;
 Files files_in(const std::filesystem::path& folder, const std::filesystem::path& except);
+
+// Copies the files in `which` from one build to another, with their dates, and makes all folders.
+void copy_build(const std::filesystem::path& from, const std::filesystem::path& to, const std::set<std::filesystem::path>& which);
 
 // True if a file with this content is a program or a library.
 bool is_compiled(std::string_view content);

@@ -123,6 +123,22 @@ std::string finding_detail(const Finding& f, const std::string& setting) {
            (f.reason.empty() ? "" : " (" + f.reason + ")");
 }
 
+// What the search for the source files came to. Empty if there was none.
+std::string behind_line(const Behind& b) {
+    if (!b.found()) return b.why_not.empty() ? "" : "source file behind it: not found, because " + one_line(b.why_not);
+    std::vector<std::string> groups;
+    size_t files = 0;
+    for (const auto& g : b.groups) {
+        groups.push_back(one_line(join(g, " + ")));
+        files += g.size();
+    }
+    std::string out = files == 1 ? "source file behind it: " : "source files behind it: ";
+    out += join(groups, ", ") + (files == 1 ? ", or a header that it includes" : ", or headers that they include");
+    if (b.groups.size() > 1) out += ". Each is enough for the test to fail";
+    else if (files > 1) out += ". It takes all of them";
+    return out + " (" + count(b.files, "file", "files") + " searched)";
+}
+
 std::string indent(const std::string& text, const std::string& by) {
     std::string out;
     for (const auto& l : split_lines(text)) out += by + l + "\n";
@@ -163,8 +179,10 @@ std::string strings(const std::vector<std::string>& v) {
 std::string finding_json(const Finding& f) {
     char t[96];
     std::snprintf(t, sizeof t, "\"normal_seconds\": %.3f, \"changed_seconds\": %.3f", f.normal_seconds, f.changed_seconds);
+    std::vector<std::string> behind;
+    for (const auto& g : f.behind.groups) behind.push_back(strings(g));
     return "{\"test\": " + json_quote(f.test) + ", \"kind\": " + json_quote(kind_name(f.kind)) + ", \"repeats\": " + std::to_string(f.repeats) + ", \"normal_passed\": " + std::to_string(f.normal_passed) +
-           ", \"changed_failed\": " + std::to_string(f.changed_failed) + ", " + t + ", \"passes_with_the_same_gaps\": " + (f.passes_with_gaps ? "true" : "false") + ", \"reason\": " + json_quote(f.reason) + ", \"output\": " + json_quote(f.output) + ", \"command\": " + strings(f.command) + "}";
+           ", \"changed_failed\": " + std::to_string(f.changed_failed) + ", " + t + ", \"passes_with_the_same_gaps\": " + (f.passes_with_gaps ? "true" : "false") + ", \"reason\": " + json_quote(f.reason) + ", \"source_files\": [" + join(behind, ", ") + "], \"source_files_note\": " + json_quote(f.behind.why_not) + ", \"files_searched\": " + std::to_string(f.behind.files) + ", \"output\": " + json_quote(f.output) + ", \"command\": " + strings(f.command) + "}";
 }
 
 }  // namespace
@@ -186,6 +204,7 @@ std::string text_report(const Report& r) {
         for (const auto& f : s.findings) {
             out += "\n" + one_line(f.test) + " " + kind_name(f.kind) + " with " + s.setting.name + "\n" + indent(finding_detail(f, s.setting.name), "  ");
             if (!f.output.empty()) out += std::string(f.kind == Kind::no_build ? "  the first error:\n" : "  end of its output:\n") + indent(f.output, "    ");
+            if (std::string b = behind_line(f.behind); !b.empty()) out += "  " + b + "\n";
             out += "  run it again: " + shell_join(f.command) + "\n";
         }
         if (!s.findings.empty()) {
@@ -211,6 +230,7 @@ std::string markdown_report(const Report& r) {
         for (const auto& f : s.findings) {
             out += "\n### " + plain(f.test) + " " + kind_name(f.kind) + " with `" + s.setting.name + "`\n\n";
             for (const auto& l : split_lines(finding_detail(f, s.setting.name))) out += "- " + plain(l) + "\n";
+            if (std::string b = behind_line(f.behind); !b.empty()) out += "- " + plain(b) + "\n";
             out += "- what was changed: " + plain(change(s)) + "\n";
             if (!s.note.empty()) out += "- " + plain(s.note) + "\n";
             if (!f.output.empty()) out += "\n" + indent(f.output, "    ");

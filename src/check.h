@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "compile_db.h"
+#include "locate.h"
 #include "settings.h"
 #include "verdict.h"
 
@@ -27,6 +28,7 @@ struct Options {
     bool fast = false;    // several settings in one build first
     bool ccache = false;
     bool drop_objects = false;  // after each build, to save disk space
+    double search_time = 600;   // for the files behind the findings of one setting, 0 for no search
 };
 
 struct Finding {
@@ -42,6 +44,7 @@ struct Finding {
     std::vector<std::string> command;
     // The setting's build has gaps, and the normal build passes the test with the same gaps.
     bool passes_with_gaps = false;
+    Behind behind;
 };
 
 enum class Status {

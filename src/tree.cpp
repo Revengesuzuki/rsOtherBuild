@@ -204,14 +204,39 @@ static std::string make_target(const std::string& line) {
     return {};
 }
 
-void Tree::ask_for_programs() const {
-    if (generator == "Ninja") return;
-    const fs::path query = dir / ".cmake/api/v1/query";
-    fs::create_directories(query);
-    std::ofstream(query / "codemodel-v2");
+// A folder of our own, so that a question which the project itself asks CMake stays.
+static constexpr const char* question = ".cmake/api/v1/query/client-rsotherbuild";
+
+void Tree::ask_for_targets() const {
+    fs::create_directories(dir / question);
+    std::ofstream(dir / question / "codemodel-v2");
 }
 
-std::vector<fs::path> Tree::will_write_into_source(const fs::path& except, std::vector<fs::path>& elsewhere) const {
+Tree::Targets Tree::read_targets() const {
+    Targets out;
+    std::error_code ec;
+    for (const auto& e : fs::directory_iterator(dir / ".cmake/api/v1/reply", ec)) {
+        if (e.path().filename().string().rfind("target-", 0) != 0) continue;
+        try {
+            const Json j = Json::parse(read_file(e.path()));
+            Target t;
+            t.name = j["name"].string;
+            t.type = j["type"].string;
+            t.objects = (fs::path(j["paths"]["build"].string) / "CMakeFiles" / (t.name + ".dir")).lexically_normal();
+            for (const Json& a : j["artifacts"].array) t.files.push_back(a["path"].string);
+            for (const Json& d : j["dependencies"].array) t.needs.push_back(d["id"].string);
+            out[j["id"].string] = std::move(t);
+        } catch (const std::runtime_error&) {
+            continue;
+        }
+    }
+    fs::remove_all(dir / question, ec);
+    // the other builds have none
+    if (fs::is_empty(dir / ".cmake/api/v1/query", ec)) fs::remove_all(dir / ".cmake", ec);
+    return out;
+}
+
+std::vector<fs::path> Tree::will_write_into_source(const Targets& known, const fs::path& except, std::vector<fs::path>& elsewhere) const {
     std::vector<fs::path> out;
     const fs::path real = fs::canonical(source), real_except = fs::weakly_canonical(except), real_root = fs::canonical(root);
     auto look_at = [&](const std::string& written) {
@@ -228,17 +253,9 @@ std::vector<fs::path> Tree::will_write_into_source(const fs::path& except, std::
         }
     } else {
         std::error_code ec;
-        for (const auto& e : fs::directory_iterator(dir / ".cmake/api/v1/reply", ec)) {
-            if (e.path().filename().string().rfind("target-", 0) != 0) continue;
-            try {
-                const Json target = Json::parse(read_file(e.path()));
-                if (target["type"].string == "OBJECT_LIBRARY") continue;
-                for (const Json& a : target["artifacts"].array) look_at(a["path"].string);
-            } catch (const std::runtime_error&) {
-                continue;
-            }
-        }
-        fs::remove_all(dir / ".cmake", ec);  // the other builds have none
+        for (const auto& [id, t] : known)
+            if (t.type != "OBJECT_LIBRARY")
+                for (const auto& file : t.files) look_at(file.string());
         for (fs::recursive_directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec))
             if (it->path().filename() == "build.make")
                 for (const auto& line : split_lines(read_file(it->path())))
@@ -280,6 +297,18 @@ void copy_source(const fs::path& from, const fs::path& to, const fs::path& excep
     }
 }
 
+void copy_build(const fs::path& from, const fs::path& to, const std::set<fs::path>& which) {
+    for (const auto& e : fs::recursive_directory_iterator(from))
+        if (e.is_directory() && !e.is_symlink()) fs::create_directories(to / e.path().lexically_relative(from));
+    for (const auto& f : which) {
+        const auto type = fs::symlink_status(from / f).type();
+        if (type == fs::file_type::symlink) fs::copy_symlink(from / f, to / f);
+        if (type != fs::file_type::regular) continue;
+        fs::copy_file(from / f, to / f);
+        fs::last_write_time(to / f, fs::last_write_time(from / f));
+    }
+}
+
 void Tree::drop_objects() const {
     std::error_code ec;
     std::vector<fs::path> found;
@@ -306,11 +335,11 @@ bool Tree::has_objects() const {
     return false;
 }
 
-std::set<fs::path> Tree::files() const {
+std::set<fs::path> Tree::files(bool objects) const {
     std::set<fs::path> out;
     for (const auto& e : fs::recursive_directory_iterator(root)) {
         fs::path below = e.path().lexically_relative(root);
-        if ((e.is_symlink() || !e.is_directory()) && !is_object(below)) out.insert(std::move(below));
+        if ((e.is_symlink() || !e.is_directory()) && (objects || !is_object(below))) out.insert(std::move(below));
     }
     return out;
 }
@@ -327,6 +356,20 @@ std::vector<std::string> Tree::test_command(double timeout, int test_jobs, const
     c.push_back("-R");
     c.push_back("^" + pattern + "$");
     return c;
+}
+
+std::vector<std::string> Tree::words_of(const std::string& test) const {
+    std::vector<std::string> out;
+    try {
+        const Json all = Json::parse(capture({"ctest", "--test-dir", (tests.empty() ? dir : dir / tests).string(), "--show-only=json-v1"}));
+        const auto it = needs.find(test);
+        for (const Json& t : all["tests"].array)
+            if (const std::string& other = t["name"].string; other == test || (it != needs.end() && it->second.count(other) > 0))
+                for (const Json& word : t["command"].array) out.push_back(word.string);
+    } catch (const std::runtime_error&) {
+        out.clear();
+    }
+    return out;
 }
 
 void Tree::read_needs() {
