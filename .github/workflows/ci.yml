@@ -16,11 +16,11 @@ jobs:
       matrix:
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
       - name: Compilers and ccache
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ccache clang clang-tools lld libc++-dev libc++abi-dev > /dev/null
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ccache clang clang-tools lld libc++-dev libc++abi-dev qemu-user-static ${{ matrix.runner == 'ubuntu-24.04' && 'g++-aarch64-linux-gnu' || 'g++-x86-64-linux-gnu' }} > /dev/null
       - name: Build
         run: cmake -S . -B build && cmake --build build -j "$(nproc)"
       - name: Test
