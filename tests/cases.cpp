@@ -81,6 +81,36 @@ static const std::map<std::string, std::function<void()>> cases = {
         EXPECT_EQ(g.json["settings"].array.size(), 7u);
         EXPECT(!fs::exists(g_dir / "work" / "normal"));
     }},
+    {"build_folder_in_source", [] {
+        Got g = check("reads_from_above", {"--only", other_char, "--only", "other-compiler", "--only", "dirty-heap"});
+        EXPECT_EQ(g.code, 1);
+        EXPECT_EQ(g.found(other_char), "sign_above:fails");
+        EXPECT_EQ(g.found("dirty-heap"), "");
+        EXPECT_EQ(g.found("other-compiler"), "");
+        EXPECT_EQ(g.setting("other-compiler")["tests_run"].number, 2.0);
+        EXPECT_EQ(g.found("other-compiler", "not_counted"), "helper_above:missing parts");
+        EXPECT(g.json["source_copied"].boolean);
+        EXPECT(g.text.find("done inside it") != std::string::npos);
+        EXPECT(!fs::exists(fs::path(g_project) / "build"));
+        // what the report tells the reader to run has to exist
+        EXPECT(g.text.find("ctest --test-dir " + (g_dir / "work" / other_char / "source/build").string()) != std::string::npos);
+        EXPECT(fs::exists(g_dir / "work" / other_char / "source/build/CTestTestfile.cmake"));
+        // it did not help here, and the message says that it was tried
+        g = check("all_failing", only_char);
+        EXPECT_EQ(g.code, 2);
+        EXPECT(g.text.find("It was also tried with the build folder inside a copy of the source folder.") != std::string::npos);
+    }},
+    {"ninja_gives_up", [] {
+        // the project is built with Make then
+        Got g = check("missing_input", only_char);
+        EXPECT_EQ(g.found(other_char), "sign:fails");
+        EXPECT(g.text.find("ninja: ") == std::string::npos);
+        EXPECT(g.text.find("No rule to make target") != std::string::npos);
+        EXPECT(!g.json["complete"].boolean);
+        g = check("made_twice", {"--only", other_char, "--strict"});
+        EXPECT_EQ(g.found(other_char), "sign:fails");
+        EXPECT(g.json["complete"].boolean);
+    }},
     {"not_applied", [] {
         Got g = check("pinned", {"--only", other_char, "--only", "stack-pattern", "--only", other_math});
         EXPECT_EQ(g.code, 0);
@@ -369,6 +399,8 @@ static const std::map<std::string, std::function<void()>> cases = {
         EXPECT_EQ(g.found("other-compiler"), "");
         EXPECT_EQ(g.found("other-compiler", "not_counted"), "ok:not started");
         EXPECT(g.text.find("could not start, because a shared library was not found") != std::string::npos);
+        // it was the only one that passes normally
+        EXPECT(g.text.find("in 0 tests") == std::string::npos);
         EXPECT(!g.json["complete"].boolean);
     }},
     {"parts_missing", [] {
@@ -400,7 +432,10 @@ static const std::map<std::string, std::function<void()>> cases = {
     {"parts_missing_wrong_content", [] {
         Got g = check("gap_wrong_content", {"--only", "other-compiler"});
         EXPECT_EQ(g.found("other-compiler"), "order:fails order_and_file:fails");
-        EXPECT_EQ(g.found("other-compiler", "not_counted"), "ok:missing parts reads_hidden:missing parts reads_stopped:missing parts");
+        // Make deletes what a failed step has made, so there the first of these has no program and does not run
+        const bool deleted = !fs::exists(g_dir / "work/other-compiler/ok");
+        EXPECT_EQ(g.found("other-compiler", "not_counted"), std::string(deleted ? "" : "ok:missing parts ") + "reads_hidden:missing parts reads_stopped:missing parts");
+        EXPECT_EQ(g.text.find("1 of 5 did not run") != std::string::npos, deleted);
     }},
     {"parts_missing_leftovers", [] {
         // passes in the copy of the normal build, but only because it closes the gap there

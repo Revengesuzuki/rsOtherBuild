@@ -189,6 +189,8 @@ static void errors() {
     EXPECT_EQ(first_error("/usr/bin/ld: cannot find -lzz: No such file\nclang++: error: linker command failed with exit code 1\n"), "/usr/bin/ld: cannot find -lzz: No such file");
     EXPECT_EQ(first_error("clang++: error: linker command failed with exit code 1\n"), "clang++: error: linker command failed with exit code 1");
     EXPECT_EQ(first_error("collect2: error: ld returned 1 exit status\n/p/a.cpp:3:1: error: nope\n"), "/p/a.cpp:3:1: error: nope");
+    EXPECT_EQ(first_error("[1/9] cc a.c\nninja: build stopped: multiple rules generate twice.txt.\n"), "ninja: build stopped: multiple rules generate twice.txt.");
+    EXPECT_EQ(first_error("ninja: build stopped: subcommand failed.\n"), "");
     EXPECT_EQ(first_error("all fine"), "");
 
     // no room to write, or a compiler that was killed or crashed, is not a mistake in the code
