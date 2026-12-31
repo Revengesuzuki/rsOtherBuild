@@ -88,7 +88,7 @@ Search find_groups(const Parts& all, const Run& run, int repeat, bool can_cure) 
         const Trial others = always(rest, without(all, rest));
         if (only_cause() || others == Trial::passes) return out;
         if (others == Trial::other) return nothing("with the most likely files left out, the test neither passes nor fails in the same way. Files of the two builds may not fit together");
-        if (out.groups.size() == most_groups) return nothing("the test fails for more than " + std::to_string(most_groups) + " separate reasons");
+        if (out.groups.size() == most_groups) return nothing("the test fails for more than " + std::to_string(most_groups) + " separate reasons. A mistake in a header that many files include can do that");
     }
 }
 

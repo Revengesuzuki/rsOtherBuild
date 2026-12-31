@@ -1071,11 +1071,50 @@ private:
             for (size_t k = 0; k < o.argv.size(); ++k) {
                 const std::string& a = o.argv[k];
                 if (a == "-o" || a == "-MF" || a == "-MT" || a == "-MQ") ++k;
-                else if (a != "-MD" && a != "-MMD") argv.push_back(a);
+                else if (a != "-MD" && a != "-MMD" && a.rfind("-fdeps-", 0) != 0) argv.push_back(a);
             }
             add(argv, {"-ftrivial-auto-var-init=zero", "-o", to.string()});
-            if (!rsob::run({argv, copy_.build_env, o.folder, {}, std::max(1.0, end_ - now())}).ok()) throw Stop{"a file could not be compiled for a cross-check"};
+            const ModuleFiles kept(copy_.dir / folder_of_target(o.file));
+            auto compiles = [&] { return rsob::run({argv, copy_.build_env, o.folder, {}, std::max(1.0, end_ - now())}).ok(); };
+            if (compiles()) return;
+            // Clang refuses precompiled headers and modules that were made without this flag
+            add(argv, {"-Xclang", "-fno-validate-pch"});
+            if (!compiles()) throw Stop{"a file could not be compiled for a cross-check"};
         }
+
+        // CMakeFiles/<target>.dir, where the build also puts what it makes from the interface of a module
+        static fs::path folder_of_target(const fs::path& object) {
+            fs::path out;
+            for (const auto& part : object) {
+                out /= part;
+                if (part.extension() == ".dir") break;
+            }
+            return out;
+        }
+
+        // Puts these files back as they were. Compiling the interface of a module writes one, and the build would
+        // then compile everything again that uses the module.
+        class ModuleFiles {
+        public:
+            explicit ModuleFiles(const fs::path& folder) {
+                std::error_code ec;
+                for (const auto& e : fs::directory_iterator(folder, ec))
+                    if (const auto type = e.path().extension(); type == ".pcm" || type == ".gcm") files_[e.path()] = {read_file(e.path()), fs::last_write_time(e.path())};
+            }
+            ~ModuleFiles() {
+                std::error_code ec;
+                for (const auto& [file, old] : files_) {
+                    if (fs::last_write_time(file, ec) == old.second && !ec) continue;
+                    std::ofstream(file, std::ios::binary) << old.first;
+                    fs::last_write_time(file, old.second, ec);
+                }
+            }
+            ModuleFiles(const ModuleFiles&) = delete;
+            ModuleFiles& operator=(const ModuleFiles&) = delete;
+
+        private:
+            std::map<fs::path, std::pair<std::string, fs::file_time_type>> files_;
+        };
 
         // Puts one version of an object into the copy. `folders` gets the folders it lies in.
         void place(size_t i, From from, std::set<fs::path>& folders) {
