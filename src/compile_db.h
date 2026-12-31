@@ -17,6 +17,8 @@ struct CompileCommand {
 
 // C and C++ files of the project. Dependencies fetched into _deps are left out.
 std::vector<CompileCommand> read_compile_db(const std::filesystem::path& build_dir);
+// The compiler of the first C++ file, or nothing.
+std::string cxx_compiler_of(const std::vector<CompileCommand>& commands);
 std::vector<CompileCommand> parse_compile_db(std::string_view json);
 
 // Tells whether a compiler with these flags fuses a*b+c. Empty when it could not be asked.

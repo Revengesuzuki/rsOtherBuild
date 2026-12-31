@@ -140,6 +140,12 @@ std::optional<bool> ask_compiler_to_fuse(const std::string& compiler, const std:
     return known[argv] = fuses;
 }
 
+std::string cxx_compiler_of(const std::vector<CompileCommand>& commands) {
+    for (const auto& c : commands)
+        if (!is_c(c.file)) return compiler_of(c.argv);
+    return {};
+}
+
 std::vector<CompileCommand> parse_compile_db(std::string_view text) {
     std::vector<CompileCommand> out;
     Json db = Json::parse(text);
@@ -173,7 +179,9 @@ Reach measure_reach(const Setting& setting, const std::vector<CompileCommand>& n
         ++r.files;
         if (setting.id == SettingId::other_compiler) {
             std::string used = compiler_of(c.argv);
-            if (used == wanted_c || used == wanted_cxx) ++r.applied;
+            auto it = before.find({c.file, c.output});
+            if (it != before.end() && compiler_of(it->second->argv) == used && (used == wanted_c || used == wanted_cxx)) ++r.already;
+            else if (used == wanted_c || used == wanted_cxx) ++r.applied;
             else r.blocker = used;
             continue;
         }

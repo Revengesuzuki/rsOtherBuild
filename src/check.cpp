@@ -291,6 +291,9 @@ private:
             return false;
         }
         normal_db_ = commands_of(base_);
+        // some projects name their compiler themselves
+        if (std::string own = find_program(cxx_compiler_of(normal_db_)); !own.empty() && own != cxx_)
+            if (std::string v = capture({own, "--version"}); !v.empty()) r.compiler = split_lines(v).front();
         auto folders = base_.test_folders();
         if (folders.size() == 1) base_.tests = folders[0];
         if (folders.size() > 1) {
