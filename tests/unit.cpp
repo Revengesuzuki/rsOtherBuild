@@ -192,6 +192,7 @@ static void errors() {
     EXPECT_EQ(first_error("[1/9] cc a.c\nninja: build stopped: multiple rules generate twice.txt.\n"), "ninja: build stopped: multiple rules generate twice.txt.");
     EXPECT_EQ(first_error("ninja: build stopped: subcommand failed.\n"), "");
     EXPECT_EQ(first_error("all fine"), "");
+    EXPECT_EQ(without_colours("\x1b[31mFAILED: \x1b[0ma.o\n\x1b[01m\x1b[K/p/a.cpp:3:1:\x1b[m\x1b[K \x1b[01;31m\x1b[Kerror: \x1b[m\x1b[Knope\x1b"), "FAILED: a.o\n/p/a.cpp:3:1: error: nope\x1b");
 
     // no room to write, or a compiler that was killed or crashed, is not a mistake in the code
     EXPECT_EQ(not_about_the_code("/p/a.cpp:3:1: internal compiler error: Segmentation fault\n"), "/p/a.cpp:3:1: internal compiler error: Segmentation fault");

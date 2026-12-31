@@ -1,10 +1,12 @@
 // Runs the finished program on the small projects in tests/project and reads its JSON.
+#include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <map>
 #include <stdexcept>
+#include <thread>
 
 #include "expect.h"
 #include "json.h"
@@ -611,6 +613,41 @@ static const std::map<std::string, std::function<void()>> cases = {
         EXPECT_EQ(g.found(other_char), "sign:fails");
         EXPECT_EQ(g.status("other-compiler"), "same as normal");
         EXPECT(g.json["normal"]["compiler"].string.find("clang") != std::string::npos);
+    }},
+    {"links_in_source", [] {
+        // links of the project must not lead out of the copies and back into the project
+        const std::string original = g_project;
+        const fs::path mine = g_dir / "project";
+        fs::copy(original, mine, fs::copy_options::recursive);
+        fs::create_directories(mine / "real");
+        fs::create_directory_symlink(mine / "real", mine / "bin");
+        fs::create_directories(g_dir / "beside");
+        std::ofstream(g_dir / "beside/data.txt") << "x\n";
+        fs::create_symlink("../beside/data.txt", mine / "outside.txt");
+        g_project = mine.string();
+        Got g = check("into_source", {"--only", other_char, "--only", "no-asserts"});
+        EXPECT_EQ(g.found(other_char), "sign:fails");
+        EXPECT_EQ(g.found("no-asserts"), "work_in_assert:fails");
+        EXPECT(fs::exists(g_dir / "work" / other_char / "source/real/sign"));
+        EXPECT_EQ(rsob::read_file(g_dir / "work" / other_char / "source/outside.txt"), "x\n");
+        g_project = original;
+    }},
+    {"two_at_once", [] {
+        // the second run would delete the builds of the first
+        const std::string work = (g_dir / "work").string();
+        std::thread first([&] { rsob::run({{g_program, g_project, "--work", work, "--only", other_char, "--json", (g_dir / "first.json").string(), "--", "-DCASE=slow_configure"}, {{"CXX", "g++"}, {"CC", "gcc"}}, {}, g_dir / "first.txt", 0}); });
+        while (!fs::exists(g_dir / "work/normal/started")) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        Got g = check("clean", only_char);
+        EXPECT_EQ(g.code, 2);
+        EXPECT(g.text.find("in use") != std::string::npos);
+        first.join();
+        EXPECT(rsob::read_file(g_dir / "first.json").find("\"findings\": 0") != std::string::npos);
+        // and it is free again afterwards
+        EXPECT_EQ(check("clean", only_char).code, 0);
+    }},
+    {"other_language", [] {
+        setenv("LANGUAGE", "tr", 1);
+        EXPECT_EQ(check("speaks_english", only_char).code, 0);
     }},
     {"program_in_current_folder", [] {
         // with "." or an empty entry in PATH, a file of the project could stand in for cmake or a compiler
