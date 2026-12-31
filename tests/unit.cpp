@@ -1,3 +1,10 @@
+#include <unistd.h>
+
+#include <algorithm>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <random>
 #include <stdexcept>
 
 #include "compile_db.h"
@@ -201,6 +208,50 @@ static void errors() {
     EXPECT_EQ(not_about_the_code("/p/a.cpp:3:1: error: nope\n   12 |   throw \"No space left on device\";\n"), "");
 }
 
+// Copies projects with random links in them. A link has to lead to the same file in the copy or outside of the
+// project, and never back into the project itself.
+static void links() {
+    namespace fs = std::filesystem;
+    char name[] = "/tmp/rsotherbuild-XXXXXX";
+    if (!mkdtemp(name)) return EXPECT(false);
+    const fs::path top = fs::canonical(name), project = top / "above/project", copy = top / "copy";
+    std::mt19937 random(1);
+    auto pick = [&](const std::vector<std::string>& v) { return v[random() % v.size()]; };
+    auto below = [](const fs::path& p, const fs::path& folder) { return std::mismatch(folder.begin(), folder.end(), p.begin(), p.end()).first == folder.end(); };
+    int same = 0, outside = 0, wrong = 0;
+    for (int round = 0; round < 1500; ++round) {
+        for (const auto& e : fs::directory_iterator(top)) fs::remove_all(e.path());
+        fs::create_directories(project / "a/b");
+        fs::create_directories(top / "beside/a");
+        for (const fs::path& f : {project / "f", project / "a/f", project / "a/b/f", top / "beside/f", top / "beside/a/f"}) std::ofstream(f) << "x";
+        fs::create_directory_symlink(project, top / "alias");
+        fs::create_directory_symlink(top / "above", top / "alias-above");
+        std::vector<fs::path> made;
+        for (int i = 0; i < 6; ++i) {
+            fs::path link = fs::path(pick({"", "a", "a/b"})) / ("l" + std::to_string(i)), target = pick({"", "", project.string(), (top / "alias").string(), (top / "alias-above/project").string(), (top / "beside").string()});
+            for (size_t n = 1 + random() % 5; n > 0; --n) target /= pick({"..", "..", "..", "a", "b", "f", "l0", "l1", "l2", "project", "above", "beside", "alias", "none"});
+            fs::create_symlink(target, project / link);
+            made.push_back(link);
+        }
+        copy_source(random() % 3 == 0 ? top / "alias" : project, copy, top / "work", {});
+        for (const auto& link : made) {
+            std::error_code gone, gone_too;
+            const fs::path before = fs::canonical(project / link, gone), after = fs::weakly_canonical(copy / link, gone_too);
+            if (!gone) {
+                const bool inside = below(before, project);
+                ++(inside ? same : outside);
+                const fs::path wanted = !inside ? before : before == project ? copy : copy / before.lexically_relative(project);
+                wrong += after != wanted;
+            } else if (!gone_too) {
+                wrong += below(after, project);
+            }
+        }
+    }
+    fs::remove_all(top);
+    EXPECT_EQ(wrong, 0);
+    EXPECT(same > 50 && outside > 50);
+}
+
 int main() {
     text();
     json();
@@ -209,6 +260,7 @@ int main() {
     baseline();
     reaches();
     errors();
+    links();
     if (failures) std::cerr << failures << " checks failed\n";
     return failures != 0;
 }
