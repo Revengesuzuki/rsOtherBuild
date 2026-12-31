@@ -629,6 +629,8 @@ After that, 13 sample projects were run with Ninja and with Make and with six se
 - strace, in a project with files named `cmake`, `ninja`, `g++` and so on: none of them ran, there was no network connection, and nothing was written outside of the work folder and `/tmp`
 - eight odd sets of inputs for the action
 
+The number of rounds in a row that found nothing is still zero, so the code of 1.0.0 needs one more round.
+
 The test suite passed as an ordinary user with Ninja, with Make, and with the address and undefined behaviour checkers. Not tried: the search on file systems other than ext4 and tmpfs, on a build of more than a few hundred files, and with C++20 modules.
 
 ## Schedule
@@ -638,9 +640,9 @@ Changed on 31 December 2026. The versions 1.0.0, 2.0.0 and 3.0.0 come one after 
 | Version | Content |
 |---|---|
 | 0.9.0 | the fixes of the sixth round |
-| 1.0.0 | name the source files behind a finding, see below |
-| 2.0.0 | a new setting, `other-library`, see below |
-| 3.0.0 | the tests on a real other machine, see below |
+| 1.0.0 | name the source files behind a finding, see below. Released on 31 December 2026 |
+| 2.0.0 | a new setting, `other-library`, see below. Not started |
+| 3.0.0 | the tests on a real other machine, see below. Not started |
 
 Each of the three is released when its tests pass on x86-64 and ARM, when a round of checks over the new code finds nothing, and when the comparison of files before and after a run has been done again with it. It is also tried on real projects first. The aim is to be done by 7 January 2027, 00:00. If that is too short, the checks stay and the version waits.
 

@@ -209,7 +209,7 @@ steps:
         -DMYLIB_TESTS=ON
 ```
 
-The job fails if there is a finding, and the result appears in the job summary. The inputs `source`, `only`, `skip` and `options` match the command line, and the outputs are `findings` and `report`, the path of the JSON file.
+The job fails if there is a finding, and the result appears in the job summary. The inputs `source`, `only`, `skip` and `options` match the command line, and the outputs are `findings` and `report`, the path of the JSON file. [rsOtherBuild-example](https://github.com/Revengesuzuki/rsOtherBuild-example) is a small project that uses it.
 
 ## What it can't see
 
