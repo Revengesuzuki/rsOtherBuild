@@ -621,6 +621,24 @@ Changed on 31 December 2026. The versions 1.0.0, 2.0.0 and 3.0.0 come one after 
 | Version | Content |
 |---|---|
 | 0.9.0 | the fixes of the sixth round |
-| 1.0.0, 2.0.0, 3.0.0 | one large feature each, chosen for a real need and written down here before the work starts |
+| 1.0.0 | name the source files behind a finding, see below |
+| 2.0.0, 3.0.0 | one large feature each, chosen for a real need and written down here before the work starts |
 
 Each of the three is released when its tests pass on x86-64 and ARM, when a round of checks over the new code finds nothing, and when the comparison of files before and after a run has been done again with it. It is also tried on real projects first. The aim is to be done by 7 January 2027, 00:00. If that is too short, the checks stay and the version waits.
+
+## The feature of version 1.0.0: which file is it
+
+Today a finding ends with the name of a test. In a project with hundreds of files that leaves the longest part of the work to the reader, who has to find out where in the program a `char` or an unset variable makes the difference. Nothing else in the tool takes a user more time, so this comes first.
+
+The idea is well tried. FLiT finds the files behind a changed floating point result by linking object files of two builds together ([paper](https://arxiv.org/abs/1811.05618)). LLVM has a script for miscompiled files ([abtest.py](https://github.com/llvm/llvm-project/blob/main/llvm/utils/abtest.py)), and so has Android's toolchain. Each of them wants a test program or a link script that is written for it. This tool already has both builds, the test and the command that repeats it, so it can do the search without anything from the user.
+
+What is planned:
+
+- For a failing test, take the normal build and the build of the setting, put objects of the second into a copy of the first, link again, and run the test. Halve the set until as few files as possible are left that make the test fail together. More than one file can be needed.
+- It applies to `unsigned-char`, `stack-pattern`, `fused-math`, `no-asserts` and `other-compiler`. `dirty-heap` and `reverse-init` do not change object files.
+- The result is only reported if the test fails every time with the changed files, and passes every time with all the others changed and these left alone. Otherwise the report says that no answer was found, and why.
+- It is written to the text, the JSON and the job summary.
+
+Risks to look at: inline functions and templates that exist in several objects, where the linker keeps one of them, precompiled headers, `-flto`, static libraries, generated files, and the time it takes.
+
+It will be tried on planted mistakes in real projects, where the right file is known, and on the real findings of the earlier trials. How often it names the right file, the wrong one or none is written down here.
