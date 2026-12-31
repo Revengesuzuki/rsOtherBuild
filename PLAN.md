@@ -612,7 +612,24 @@ Also tried with the changed program:
 - all programs that a run starts and all files it opens, recorded with strace, in a project that holds files named `cmake`, `ninja`, `g++` and so on: none of them ran, and there was no network connection
 - five projects from GitHub with all settings, and with Make for two of the settings: the results are the same as with 0.8.2, and none of their folders changed. With 0.8.2, the tests of one of them had left nine files in its folder
 
-Not tried: other file systems than ext4 and tmpfs, a real power cut, and a project that needs more than 2 GB for a copy. What a project's own code does outside of its folder is still not held back, and the README says so.
+Not tried then: other file systems than ext4 and tmpfs, a real power cut, and a project that needs more than 2 GB for a copy. What a project's own code does outside of its folder is still not held back, and the README says so.
+
+The seventh round was done on the code of version 1.0.0, on 31 December 2026. It found these before the release, so it does not count:
+
+- `--json` among the `options` of the action made the job fail after a check without a finding. This was wrong in earlier versions too.
+- The new search did nothing with Ninja at first, because Ninja compiles an object again if its date is newer than the one it has noted. With a library that has a version in its name, it linked nothing new.
+- A file was named that only left a pattern on the stack for another one to read. Both had to be told apart by compiling the suspects once more with zeros in place of the pattern.
+- An answer from an earlier test was taken over for a test that needed only a part of it.
+
+After that, 13 sample projects were run with Ninja and with Make and with six sets of options each: none, `--fast`, `--drop-objects`, `--ccache`, these three together, and `--keep`. The list of files, their content, rights and dates was the same before and after in the project, in the folder next to it and in the home folder in all 156 runs, and `/tmp` held nothing new. Also tried:
+
+- a read-only project, links that lead out of the project, back into it and nowhere, and 11 unusual names. With a quote or `&` in the path, Ninja compiles everything again each time, so the search ends without a result and says so. Three of the names can't be configured by CMake.
+- disks of 17 sizes from 1.1 to 10 MB. Where there was no room for the search, only the names of the files were missing.
+- 25 runs stopped at a random moment during the search by one of four signals. No process and no temporary file was left, the project was unchanged, and the next run was complete.
+- strace, in a project with files named `cmake`, `ninja`, `g++` and so on: none of them ran, there was no network connection, and nothing was written outside of the work folder and `/tmp`
+- eight odd sets of inputs for the action
+
+The test suite passed as an ordinary user with Ninja, with Make, and with the address and undefined behaviour checkers. Not tried: the search on file systems other than ext4 and tmpfs, on a build of more than a few hundred files, and with C++20 modules.
 
 ## Schedule
 
@@ -622,7 +639,8 @@ Changed on 31 December 2026. The versions 1.0.0, 2.0.0 and 3.0.0 come one after 
 |---|---|
 | 0.9.0 | the fixes of the sixth round |
 | 1.0.0 | name the source files behind a finding, see below |
-| 2.0.0, 3.0.0 | one large feature each, chosen for a real need and written down here before the work starts |
+| 2.0.0 | a new setting, `other-library`, see below |
+| 3.0.0 | the tests on a real other machine, see below |
 
 Each of the three is released when its tests pass on x86-64 and ARM, when a round of checks over the new code finds nothing, and when the comparison of files before and after a run has been done again with it. It is also tried on real projects first. The aim is to be done by 7 January 2027, 00:00. If that is too short, the checks stay and the version waits.
 
@@ -632,7 +650,7 @@ Today a finding ends with the name of a test. In a project with hundreds of file
 
 The idea is well tried. FLiT finds the files behind a changed floating point result by linking object files of two builds together ([paper](https://arxiv.org/abs/1811.05618)). LLVM has a script for miscompiled files ([abtest.py](https://github.com/llvm/llvm-project/blob/main/llvm/utils/abtest.py)), and so has Android's toolchain. Each of them wants a test program or a link script that is written for it. This tool already has both builds, the test and the command that repeats it, so it can do the search without anything from the user.
 
-What is planned:
+What was planned:
 
 - For a failing test, take the normal build and the build of the setting, put objects of the second into a copy of the first, link again, and run the test. Halve the set until as few files as possible are left that make the test fail together. More than one file can be needed.
 - It applies to `unsigned-char`, `stack-pattern`, `fused-math`, `no-asserts` and `other-compiler`. `dirty-heap` and `reverse-init` do not change object files.
@@ -641,4 +659,33 @@ What is planned:
 
 Risks to look at: inline functions and templates that exist in several objects, where the linker keeps one of them, precompiled headers, `-flto`, static libraries, generated files, and the time it takes.
 
-It will be tried on planted mistakes in real projects, where the right file is known, and on the real findings of the earlier trials. How often it names the right file, the wrong one or none is written down here.
+### Result
+
+A mistake was planted in 11 open source projects from GitHub, one at a time. File and place were drawn at random among functions that a test runs, one time in four in a header, and so was the setting. A script compared the answer with the place. For a header, every file that is named had to include it.
+
+| | Number |
+|---|---|
+| Planted mistakes | 41 |
+| of these, reported as a finding | 40 |
+| Findings with a search | 78 |
+| the right file was named | 78 |
+| a wrong file was named | 0 |
+| no file was found | 0 |
+
+- One more mistake was wrong in an early version of the search: it named a second file next to the right one, because of what that file had left on the stack. That was changed, and the same mistake then gave the right file. 9 of the 41 ran with that early version and were not repeated.
+- The one that was not reported made its tests fail too, but a library of Clang was missing there and part of the build with it. So the tests were listed as not counted.
+- Up to 91 files were searched for one finding.
+- The planted mistakes stop the program at once. A mistake that changes a number which is compared much later is harder, and was tried only in the sample projects.
+- The files that the real findings of the earlier trials come from were not looked for, because the data of those trials is gone.
+
+The test suite has samples with two files that are only wrong together, two that are each enough, a program that is started by another program, a source file that is written by a program, and a cause that is in no object file. For the last one the search says that it found nothing.
+
+## The feature of version 2.0.0: another standard library
+
+The tool changes the compiler, but both compilers use the same standard library, libstdc++. The standard leaves a lot to the library: the order of elements in `std::unordered_map`, the order in which `std::sort` leaves equal elements, what a string holds after a move, the numbers that `std::uniform_int_distribution` gives, and which headers include which. A test that relies on one of these passes on every Linux machine and fails on macOS, on FreeBSD and on Android, which use libc++. None of the seven settings shows that.
+
+A new setting `other-library` will build the project with Clang and libc++. The program has to be compared with a build with Clang and libstdc++, or a difference between compilers would be blamed on the library. A project that links a finished C++ library which was built with libstdc++ can't be linked, and has to be listed as such and not as a finding.
+
+## The feature of version 3.0.0: a real other machine
+
+`unsigned-char` and `fused-math` imitate two properties of ARM. The rest of the machine is not imitated: a weaker order of memory accesses, other sizes of `long double`, other results when a number does not fit into an integer. Version 3.0.0 will build a project for the other kind of machine with a cross compiler, run its tests there under QEMU, and compare them as it does now. Whatever fails for the emulator's own reasons has to be told apart from a finding.

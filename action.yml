@@ -64,6 +64,6 @@ runs:
         "$RUNNER_TEMP/rsotherbuild/rsotherbuild" "$SOURCE" --work "$RUNNER_TEMP/rsotherbuild-work" --json "$report" --markdown "$GITHUB_STEP_SUMMARY" "${args[@]}" -- "${cmake_args[@]}" 2>&1 || code=$?
         printf '\n::%s::\n' "$token"
         echo "report=$report" >> "$GITHUB_OUTPUT"
-        findings=$(sed -n 's/^  "findings": \([0-9]*\),$/\1/p' "$report" 2>/dev/null | head -n 1)
+        findings=$(sed -n 's/^  "findings": \([0-9]*\),$/\1/p' "$report" 2>/dev/null | head -n 1 || true)
         echo "findings=$findings" >> "$GITHUB_OUTPUT"
         exit "$code"

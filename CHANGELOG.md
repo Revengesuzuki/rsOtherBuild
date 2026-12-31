@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.0
+
+The report now names the source file behind a finding. Before, it ended with the name of the test, and finding the place in the code was up to you.
+
+- For each test that fails only under `unsigned-char`, `stack-pattern`, `fused-math`, `other-compiler` or `no-asserts`, the tool links object files of both builds together and narrows them down to the ones that make the test fail. It names a file only if the test fails every time with it and passes every time with all the others changed. Otherwise it says why nothing was found.
+- Several files are named if the test fails only when they are changed together, or if each of them is enough.
+- The files are in the text, in the job summary, and in the JSON as `source_files`, with `source_files_note` for the reason if there are none and `files_searched`.
+- A run with findings takes longer than before. `--search-time` limits the search, by default to ten minutes for each setting, and `--search-time 0` turns it off. With `--drop-objects` there is no search.
+- The action no longer fails after a check without a finding if `--json` is among its `options`.
+
 ## 0.9.0
 
 This version is about leaving your files alone. Everyone who uses an earlier version should update, also those who only use the action.

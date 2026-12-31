@@ -9,7 +9,7 @@ while ((c = fgetc(f)) != EOF) { /* ... */ }
 
 On an ordinary PC this loop ends. On ARM Linux, where plain `char` is unsigned, it never does. The C++ standard allows both. A test suite that only ever runs with one compiler, on one kind of machine, has no way to notice.
 
-rsOtherBuild takes a CMake project and builds it again under seven other settings. It runs the CTest suite you already have in each build, and names the tests that pass normally and break under one of them:
+rsOtherBuild takes a CMake project and builds it again under seven other settings. It runs the CTest suite you already have in each build, and names the tests that pass normally and break under one of them. Then it looks for the source file behind each:
 
 ```console
 $ rsotherbuild example
@@ -26,6 +26,7 @@ Normal build with g++ (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0: 2 tests pass twic
 read_settings hangs with unsigned-char
   normal build: passed 3 of 3, up to 0.0 s
   unsigned-char: stopped after 30 s, 3 of 3
+  source file behind it: read_settings.cpp, or a header that it includes (1 file searched)
   run it again: ctest --test-dir /tmp/t/rsotherbuild-work/unsigned-char/build -j 1 --timeout 30 -R '^read_settings$' --output-on-failure
   what was changed: compiler flags -funsigned-char
 
@@ -55,8 +56,8 @@ It was tested with GCC 13, Clang 18.1, LLD 18 and CMake 3.28 and 3.31 on Ubuntu 
 Each [release](https://github.com/Revengesuzuki/rsOtherBuild/releases) has an archive for x86-64 and one for ARM. The program inside is a single file with no libraries to install:
 
 ```sh
-tar xzf rsotherbuild-0.9.0-linux-x86_64.tar.gz
-./rsotherbuild-0.9.0-linux-x86_64/bin/rsotherbuild path/to/project
+tar xzf rsotherbuild-1.0.0-linux-x86_64.tar.gz
+./rsotherbuild-1.0.0-linux-x86_64/bin/rsotherbuild path/to/project
 ```
 
 To build it yourself you need a C++20 compiler:
@@ -67,7 +68,7 @@ cmake --build build
 ./build/rsotherbuild path/to/project
 ```
 
-The folder `example` in this repository holds the small project from the top of this page. It takes about two minutes, because the tool waits four times for a test that never ends.
+The folder `example` in this repository holds the small project from the top of this page. It takes about four minutes, because the tool waits seven times for a test that never ends.
 
 Arguments for your project's own CMake go after `--`:
 
@@ -87,7 +88,7 @@ If the tool finds no tests at all, it names the options of the project that have
 
 Tests have to be registered with CTest. If a project calls `enable_testing()` only in one subfolder, the tool finds that folder by itself. With several such folders it stops and says so.
 
-Builds go to `rsotherbuild-work` in the current folder. Trees with nothing to look at are deleted at the end. Until then each one needs as much space as a normal build and a copy of your source folder. `--drop-objects` deletes the object files after each build, before the tests run. On 11 projects the most space in use at once, not counting the copies, fell to between 42% and 99%, with 72% in the middle. A test that starts a build of its own then has to compile everything again.
+Builds go to `rsotherbuild-work` in the current folder. Trees with nothing to look at are deleted at the end. Until then each one needs as much space as a normal build and a copy of your source folder, and the search for source files needs that once more. `--drop-objects` deletes the object files after each build, before the tests run. On 11 projects the most space in use at once, not counting the copies, fell to between 42% and 99%, with 72% in the middle. A test that starts a build of its own then has to compile everything again, and there is no search for source files.
 
 The work folder has to be new, empty or from an earlier run, and must not contain the project. Its path can't have a semicolon or a backslash in it.
 
@@ -105,7 +106,7 @@ Each build has its own copy of your source folder, without build folders that li
 
 If no test passes at first, the builds are done in a folder inside the copies, because some tests look for their files in `..`.
 
-`rsotherbuild --help` lists the other options, among them `--only`, `--skip`, `--json` and `--test-timeout`.
+`rsotherbuild --help` lists the other options, among them `--only`, `--skip`, `--json`, `--test-timeout` and `--search-time`.
 
 ### Time
 
@@ -174,6 +175,24 @@ Exit codes: `0` nothing found, `1` at least one difference, `2` the check could 
 
 A difference is not always a bug in your program. The test itself may be too strict or lean on the same assumption.
 
+## Which file it is
+
+A test can be made of hundreds of files. For a finding, the tool takes a copy of the normal build, puts object files of the changed build into it, links again and runs the test. It halves the set of changed files until as few as possible are left.
+
+A file is only named if the test fails every time with this file alone changed, and passes every time with all the others changed. The line in the report can look like this:
+
+| After "source file behind it" | Meaning |
+|---|---|
+| `src/parse.cpp` | this file, or a header that it includes. If several files use the same inline function, the linker keeps one copy, so the file that is named may only be the first user of the header |
+| `src/a.cpp + src/b.cpp` | the test fails only if both are changed |
+| `src/a.cpp, src/b.cpp` | each of them is enough, so there may be two mistakes, or one in a header |
+| `src/a.cpp in mylib` | the project compiles this file more than once, and it is the one in the target `mylib` |
+| not found, because ... | the check above did not work out. Often the cause is not in an object file, but in a file that CMake or a script writes |
+
+This works for `unsigned-char`, `stack-pattern`, `fused-math`, `other-compiler` and `no-asserts`. The other two settings don't change object files. Assembler files and languages other than C and C++ are not searched.
+
+The search links and runs the test again about ten to twenty times for each finding, and a test that hangs has to run into its limit in about half of them. After ten minutes for one setting it stops. `--search-time` sets another limit in seconds, and 0 turns the search off.
+
 <picture><source media="(prefers-color-scheme: light)" srcset="docs/images/art/divider-light.webp"><img width="100%" src="docs/images/art/divider-dark.webp" alt=""></picture>
 
 ## GitHub Action
@@ -184,7 +203,7 @@ A difference is not always a bug in your program. The test itself may be too str
 runs-on: ubuntu-24.04  # or ubuntu-24.04-arm
 steps:
   - uses: actions/checkout@v5
-  - uses: Revengesuzuki/rsOtherBuild@v0.9.0
+  - uses: Revengesuzuki/rsOtherBuild@v1.0.0
     with:
       cmake-args: |
         -DMYLIB_TESTS=ON
@@ -215,6 +234,8 @@ What it reports for no reason was tried on projects picked by a fixed rule. In t
 Ten more projects put their programs into their source folder. Version 0.7.0 reported one difference there, again a mistake with the sign of `char`. A mistake planted in all ten was missed in two of them for reasons that are fixed in version 0.8.0.
 
 Before its release, version 0.8.0 was tried on 13 projects from GitHub, most of them with compiler flags of their own. It reported one difference, a settings object with members nobody had set. A planted mistake was reported by every test that could show it. Three more projects could not be checked for reasons that lay in the tool, and can be now.
+
+The search for the source file was tried in 11 projects from GitHub with 41 mistakes planted at random places. 40 were reported, by 78 tests in all, and the right file was named each time, or a file that includes the right header. These mistakes stop the program at once, so expect a "not found" now and then with subtler ones.
 
 [PLAN.md](PLAN.md) has the details of these trials and the measurements behind the choices made here.
 

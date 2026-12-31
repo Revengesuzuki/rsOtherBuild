@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(rsOtherBuild VERSION 0.9.0 LANGUAGES CXX)
+project(rsOtherBuild VERSION 1.0.0 LANGUAGES CXX)
 
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE Release)
@@ -9,7 +9,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 add_library(rsob STATIC
-  src/check.cpp src/compile_db.cpp src/json.cpp src/junit.cpp src/process.cpp
+  src/check.cpp src/compile_db.cpp src/json.cpp src/junit.cpp src/locate.cpp src/process.cpp
   src/report.cpp src/settings.cpp src/text.cpp src/tree.cpp src/verdict.cpp)
 target_include_directories(rsob PUBLIC src)
 target_compile_definitions(rsob PUBLIC RSOB_VERSION="${PROJECT_VERSION}")
