@@ -125,6 +125,63 @@ static const std::map<std::string, std::function<void()>> cases = {
         EXPECT_EQ(named(g, "other-compiler")["order"], "order.cpp");
         EXPECT_EQ(named(g, "no-asserts")["work_in_assert"], "work_in_assert.cpp");
     }},
+    {"other_library", [] {
+        const std::string name = "other-library";
+        for (const std::vector<std::string>& options : {std::vector<std::string>{}, {"--only", name}, {"--only", name, "--cxx", "clang++"}, {"--only", name, "--drop-objects"}, {"--only", name, "--only", "other-compiler", "--fast"}}) {
+            const bool clang = options.size() == 4;
+            Got g = check("library", options);
+            EXPECT_EQ(g.found(name), "order:fails");
+            // the other compiler alone does not change the order, and a test that fails for the compiler is not taken for one that fails for the library
+            if (options.empty() || options.back() == "--fast") EXPECT_EQ(g.found("other-compiler"), "only_gcc:fails");
+            const Json& s = g.setting(name);
+            EXPECT_EQ(s["tests_not_compared"].number, clang ? 0.0 : 1.0);
+            EXPECT_EQ(s["tests_run"].number, 2.0);
+            // the C file is not counted
+            EXPECT_EQ(s["files"].number, 2.0);
+            EXPECT_EQ(s["files_applied"].number, 2.0);
+            EXPECT(s["note"].string.find("compared with a build by the same compiler with libstdc++") != std::string::npos);
+            EXPECT(s["findings"].array.at(0)["source_files_note"].string.find("two standard libraries") != std::string::npos);
+            EXPECT(g.text.find("with libstdc++: passed 3 of 3") != std::string::npos);
+            // what the report tells the reader to run has to exist, and what nobody needs is gone
+            EXPECT(fs::exists(g_dir / "work/other-library/build/CTestTestfile.cmake"));
+            EXPECT(!fs::exists(g_dir / "work/other-library-control"));
+        }
+        EXPECT(fs::exists(g_dir / "work/other-compiler"));
+        EXPECT_EQ(check("clean", {"--only", name, "--only", "other-compiler"}).status(name), "no difference");
+        EXPECT(!fs::exists(g_dir / "work/other-compiler"));
+    }},
+    {"other_library_not_applied", [] {
+        const std::string name = "other-library";
+        Got g = check("library_pinned", {"--only", name});
+        EXPECT_EQ(g.status(name), "not applied");
+        EXPECT(g.setting(name)["note"].string.find("-stdlib=libstdc++") != std::string::npos);
+        g = check("library_only_c", {"--only", name});
+        EXPECT_EQ(g.status(name), "not applied");
+        EXPECT(g.setting(name)["note"].string.find("no C++ files") != std::string::npos);
+        g = check("library", {"--only", name, "--cxx", "clang++"}, {"-DCMAKE_CXX_FLAGS=-stdlib=libc++", "-DCMAKE_BUILD_TYPE=Debug"});
+        EXPECT_EQ(g.status(name), "same as normal");
+        EXPECT_EQ(check("own_compiler", {"--only", name}).status(name), "not applied");
+        g = check("needs_gcc_everywhere", {"--only", name});
+        EXPECT_EQ(g.status(name), "not compared");
+        EXPECT(g.setting(name)["error"].string.find("written for GCC") != std::string::npos);
+        g = check("needs_gcc", {"--only", name});
+        EXPECT_EQ(g.status(name), "partly checked");
+        EXPECT_EQ(g.setting(name)["tests_not_compared"].number, 1.0);
+        EXPECT(g.text.find("did not build there: ") != std::string::npos);
+        EXPECT(g.setting(name)["reference_error"].string.find("written for GCC") != std::string::npos);
+        // the project overwrites CMAKE_CXX_FLAGS
+        EXPECT_EQ(check("library", {"--only", name, "--cxx", "clang++"}, {"-DOVERWRITES_FLAGS=ON"}).found(name), "order:fails");
+    }},
+    {"finished_library_for_the_other", [] {
+        // a library that was made for libstdc++, once with its strings in the open and once hidden in a struct
+        const std::string name = "other-library";
+        Got g = check("library_finished", {"--only", name});
+        EXPECT_EQ(g.found(name), "order:fails");
+        EXPECT_EQ(g.found(name, "not_counted"), "hidden:linked to both libraries started:linked to both libraries");
+        EXPECT(g.setting(name)["error"].string.find("finished library that was built with libstdc++") != std::string::npos);
+        EXPECT_EQ(g.setting(name)["tests_run"].number, 4.0);
+        EXPECT(!g.json["complete"].boolean);
+    }},
     {"modules", [] {
         // the interface of a module is made along with its object file, and the other files are compiled against it
         const std::string cxx = std::string(rsob::find_program("g++-14").empty() ? "clang++" : "g++-14");
@@ -182,7 +239,7 @@ static const std::map<std::string, std::function<void()>> cases = {
         EXPECT_EQ(g.code, 0);
         EXPECT(g.json["complete"].boolean);
         for (const Json& s : g.json["settings"].array) EXPECT_EQ(s["status"].string, "no difference");
-        EXPECT_EQ(g.json["settings"].array.size(), 7u);
+        EXPECT_EQ(g.json["settings"].array.size(), 8u);
         EXPECT(!fs::exists(g_dir / "work" / "normal"));
     }},
     {"build_folder_in_source", [] {
