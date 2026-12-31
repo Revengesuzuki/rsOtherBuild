@@ -76,7 +76,7 @@ static const std::map<std::string, std::function<void()>> cases = {
         EXPECT_EQ(g.found("no-asserts"), "work_in_assert:fails");
         EXPECT(g.text.find("GLIBC_TUNABLES=glibc.malloc.perturb=165 ctest") != std::string::npos);
         // what the report tells the reader to run has to exist
-        for (const std::string& kept : {std::string("normal"), other_char, std::string("reverse-init")}) EXPECT(fs::exists(g_dir / "work" / kept / "CTestTestfile.cmake"));
+        for (const std::string& kept : {std::string("normal"), other_char, std::string("reverse-init")}) EXPECT(fs::exists(g_dir / "work" / kept / "build/CTestTestfile.cmake"));
     }},
     {"clean", [] {
         Got g = check("clean", {"--strict"});
@@ -98,8 +98,9 @@ static const std::map<std::string, std::function<void()>> cases = {
         EXPECT(g.text.find("done inside it") != std::string::npos);
         EXPECT(!fs::exists(fs::path(g_project) / "build"));
         // what the report tells the reader to run has to exist
-        EXPECT(g.text.find("ctest --test-dir " + (g_dir / "work" / other_char / "source/build").string()) != std::string::npos);
-        EXPECT(fs::exists(g_dir / "work" / other_char / "source/build/CTestTestfile.cmake"));
+        EXPECT(g.text.find("ctest --test-dir " + (g_dir / "work" / other_char / "source/project/build").string()) != std::string::npos);
+        EXPECT(fs::exists(g_dir / "work" / other_char / "source/project/build/CTestTestfile.cmake"));
+        EXPECT_EQ(check("reads_from_above", only_char, {"-G", "Unix Makefiles"}).found(other_char), "sign_above:fails");
         // it did not help here, and the message says that it was tried
         g = check("all_failing", only_char);
         EXPECT_EQ(g.code, 2);
@@ -187,7 +188,7 @@ static const std::map<std::string, std::function<void()>> cases = {
         EXPECT_EQ(g.status(other_char), "found");
         EXPECT_EQ(g.found(other_char), "assumes_signed.cpp:does not build");
         EXPECT(g.text.find("assumes_signed.cpp does not build with " + other_char) != std::string::npos);
-        EXPECT(fs::exists(g_dir / "work" / other_char / "CTestTestfile.cmake"));
+        EXPECT(fs::exists(g_dir / "work" / other_char / "build/CTestTestfile.cmake"));
         // a file that does not compile hides nothing else
         g = check("nobuild_and_more", only_char);
         EXPECT_EQ(g.found(other_char), "assumes_signed.cpp:does not build sign:fails");
@@ -321,10 +322,9 @@ static const std::map<std::string, std::function<void()>> cases = {
             // the program of another build must not stand in for the one that did not build
             EXPECT_EQ(g.found("other-compiler"), "");
             EXPECT_EQ(g.setting("other-compiler")["tests_run"].number, 2.0);
-            EXPECT_EQ(g.setting("other-compiler")["error"].string.find("source/gcc_only.cpp") != std::string::npos, true);
-            EXPECT(g.text.find("each build has its own copy of that folder") != std::string::npos);
-            EXPECT(fs::exists(g_dir / "work" / other_char / "source/bin/sign"));
-            EXPECT(!fs::exists(g_dir / "work" / other_char / "source/old-build"));
+            EXPECT_EQ(g.setting("other-compiler")["error"].string.find("project/gcc_only.cpp") != std::string::npos, true);
+            EXPECT(fs::exists(g_dir / "work" / other_char / "source/project/bin/sign"));
+            EXPECT(!fs::exists(g_dir / "work" / other_char / "source/project/old-build"));
             EXPECT(!fs::exists(g_dir / "work/reverse-init"));
         }
         for (const char* mode : {"--strict", "--fast"})
@@ -344,10 +344,81 @@ static const std::map<std::string, std::function<void()>> cases = {
         Got g;
         g.json = Json::parse(rsob::read_file(json));
         EXPECT_EQ(g.found(other_char), "sign:fails");
-        EXPECT(!fs::exists(mine / "rsotherbuild-work" / other_char / "source/rsotherbuild-work"));
+        EXPECT(!fs::exists(mine / "rsotherbuild-work" / other_char / "source/project/rsotherbuild-work"));
         g_project = original;
-        // and an ordinary project is not copied
-        EXPECT(!check("clean", only_char).json["source_copied"].boolean);
+    }},
+    {"writes_to_source", [] {
+        // Whatever the project does to its source folder happens in a copy, also if nobody was told before.
+        const std::string original = g_project;
+        std::vector<std::vector<std::string>> generators = {{"-G", "Unix Makefiles"}};
+        if (!rsob::find_program("ninja").empty()) generators.push_back({"-G", "Ninja"});
+        const fs::path mine = g_dir / "project", header = mine / "made.h", link = mine / "link";
+        auto fresh = [&] {
+            fs::remove_all(mine);
+            fs::copy(original, mine, fs::copy_options::recursive);
+            std::ofstream(header) << "// mine\n";
+            fs::create_symlink("sign.cpp", link);
+        };
+        auto untouched = [&] { return rsob::read_file(header) == "// mine\n" && fs::is_symlink(link) && fs::read_symlink(link) == "sign.cpp"; };
+        g_project = mine.string();
+        for (const auto& generator : generators)
+            for (const char* which : {"makes_a_header", "makes_a_header_unsaid", "configures_a_header", "test_makes_a_header", "removes_a_header", "turns_a_link"}) {
+                fresh();
+                Got g = check(which, only_char, generator);
+                EXPECT_EQ(g.found(other_char), "sign:fails");
+                EXPECT(g.json["source_copied"].boolean);
+                EXPECT(untouched());
+                // This one can only be built where it is. Then the normal build may write there, as when the user builds
+                // it, but not a changed one, and nothing is built if it is known before.
+                fresh();
+                fs::create_directories(g_dir / "beside");
+                std::ofstream(g_dir / "beside/CMakeLists.txt") << "\n";
+                auto more = generator;
+                more.push_back("-DBESIDE=ON");
+                g = check(which, only_char, more);
+                EXPECT_EQ(g.code, 2);
+                EXPECT(g.text.find("in a copy of the source folder") != std::string::npos);
+                EXPECT(rsob::read_file(header).find("-char") == std::string::npos);
+                if (std::string(which) == "makes_a_header") EXPECT(untouched());
+                fs::remove_all(g_dir / "beside");
+            }
+        // one that leaves its folder alone is checked there
+        fresh();
+        fs::create_directories(g_dir / "beside");
+        std::ofstream(g_dir / "beside/CMakeLists.txt") << "\n";
+        Got g = check("names", only_char, {"-DBESIDE=ON"});
+        EXPECT_EQ(g.code, 1);
+        EXPECT(!g.json["source_copied"].boolean);
+        EXPECT(g.text.find("so it was built where it is") != std::string::npos);
+        EXPECT(untouched());
+        g_project = original;
+    }},
+    {"writes_elsewhere", [] {
+        // a program in a folder that is not the project's would be replaced by each changed build
+        fs::create_directories(g_dir / "bin");
+        std::ofstream(g_dir / "bin/sign") << "keep me\n";
+        const std::string to = "-DCMAKE_RUNTIME_OUTPUT_DIRECTORY=" + (g_dir / "bin").string();
+        for (const auto& more : std::vector<std::vector<std::string>>{{to}, {to, "-G", "Unix Makefiles"}}) {
+            Got g = check("makes_a_header_unsaid", only_char, more);
+            EXPECT_EQ(g.code, 2);
+            EXPECT(g.text.find((g_dir / "bin/sign").string()) != std::string::npos);
+            EXPECT_EQ(rsob::read_file(g_dir / "bin/sign"), "keep me\n");
+        }
+    }},
+    {"package_registry", [] {
+        // CMake can keep a list of builds in the home folder, where other projects look for packages
+        const fs::path home = g_dir / "home";
+        fs::create_directories(home);
+        setenv("HOME", home.c_str(), 1);
+        EXPECT_EQ(check("registers_itself", only_char).found(other_char), "sign:fails");
+        EXPECT(fs::is_empty(home));
+    }},
+    {"floods", [] {
+        // ctest keeps what a test prints, so one that never stops would take all the memory there is
+        Got g = check("floods", only_char);
+        EXPECT_EQ(g.found(other_char), "sign:fails");
+        EXPECT_EQ(g.found(other_char, "not_counted"), "floods:killed");
+        EXPECT(g.text.find("printed too much") != std::string::npos);
     }},
     {"tests_switched_off", [] {
         // names the options that look like the reason
@@ -438,7 +509,7 @@ static const std::map<std::string, std::function<void()>> cases = {
         EXPECT(g.text.find("passes without the files that are missing") != std::string::npos);
         EXPECT(!g.json["complete"].boolean);
         // the normal build is whole again afterwards
-        EXPECT(fs::exists(g_dir / "work/normal/gcc_only"));
+        EXPECT(fs::exists(g_dir / "work/normal/build/gcc_only"));
         EXPECT_EQ(g.found("no-asserts"), "work_in_assert:fails");
         EXPECT(!g.setting("no-asserts")["findings"].array.at(0)["passes_with_the_same_gaps"].boolean);
         EXPECT(!fs::exists(g_dir / "work/normal-set-aside"));
@@ -451,7 +522,7 @@ static const std::map<std::string, std::function<void()>> cases = {
         Got g = check("gap_wrong_content", {"--only", "other-compiler"});
         EXPECT_EQ(g.found("other-compiler"), "order:fails order_and_file:fails");
         // Make deletes what a failed step has made, so there the first of these has no program and does not run
-        const bool deleted = !fs::exists(g_dir / "work/other-compiler/ok");
+        const bool deleted = !fs::exists(g_dir / "work/other-compiler/build/ok");
         EXPECT_EQ(g.found("other-compiler", "not_counted"), std::string(deleted ? "" : "ok:missing parts ") + "reads_hidden:missing parts reads_stopped:missing parts");
         EXPECT_EQ(g.text.find("1 of 5 did not run") != std::string::npos, deleted);
     }},
@@ -466,7 +537,7 @@ static const std::map<std::string, std::function<void()>> cases = {
         EXPECT_EQ(g.found("other-compiler"), "");
         EXPECT_EQ(g.found("other-compiler", "not_counted"), "reads:missing parts writes:missing parts");
         // what the tests had left in the normal build is still there
-        EXPECT_EQ(rsob::read_file(g_dir / "work/normal/left.txt"), "done\n");
+        EXPECT_EQ(rsob::read_file(g_dir / "work/normal/build/left.txt"), "done\n");
         EXPECT_EQ(g.found("no-asserts"), "work_in_assert:fails");
     }},
     {"build_timeout", [] {
@@ -597,10 +668,10 @@ static const std::map<std::string, std::function<void()>> cases = {
         fs::remove_all(work);
         put(work / ".rsotherbuild");
         const std::string original = g_project;
-        const fs::path kept = work / other_char / "source";
+        const fs::path kept = work / other_char / "source/project";
         fs::create_directories(kept.parent_path());
         fs::copy(original, kept, fs::copy_options::recursive);
-        for (const fs::path& p : {kept, kept.parent_path() / "." / "source" / ""}) {
+        for (const fs::path& p : {kept, kept.parent_path() / "." / "project" / ""}) {
             g_project = p.string();
             Got g = check("clean", only_char);
             EXPECT_EQ(g.code, 2);
@@ -619,6 +690,16 @@ static const std::map<std::string, std::function<void()>> cases = {
         put(g_dir / "notes");
         EXPECT_EQ(check("clean", {"--only", other_char, "--work", (g_dir / "notes;old").string()}).code, 2);
         EXPECT_EQ(rsob::read_file(g_dir / "notes"), "keep me\n");
+        // and a backslash for a slash, which leads to another folder
+        put(g_dir / "other/project/normal/CMakeCache.txt");
+        fs::copy(original, g_dir / "other\\project", fs::copy_options::recursive);
+        EXPECT_EQ(check("clean", {"--only", other_char, "--work", (g_dir / "other\\project/work").string()}).code, 2);
+        EXPECT_EQ(check("clean", {"--only", other_char, "--work", (g_dir / "other\\project2").string()}).code, 2);
+        EXPECT(!fs::exists(g_dir / "other/project2"));
+        fs::copy(original, g_dir / "other/project", fs::copy_options::recursive);
+        g_project = (g_dir / "other\\project").string();
+        EXPECT_EQ(check("clean", only_char).code, 2);
+        g_project = original;
         // a slash at the end changes nothing
         EXPECT_EQ(check("clean", {"--only", other_char, "--work", work.string() + "2/"}).code, 0);
         EXPECT(!fs::exists(work.string() + "2/normal"));
@@ -648,8 +729,8 @@ static const std::map<std::string, std::function<void()>> cases = {
         Got g = check("into_source", {"--only", other_char, "--only", "no-asserts"});
         EXPECT_EQ(g.found(other_char), "sign:fails");
         EXPECT_EQ(g.found("no-asserts"), "work_in_assert:fails");
-        EXPECT(fs::exists(g_dir / "work" / other_char / "source/real/sign"));
-        EXPECT_EQ(rsob::read_file(g_dir / "work" / other_char / "source/outside.txt"), "x\n");
+        EXPECT(fs::exists(g_dir / "work" / other_char / "source/project/real/sign"));
+        EXPECT_EQ(rsob::read_file(g_dir / "work" / other_char / "source/project/outside.txt"), "x\n");
         // the same by other routes: out of the project and back in, and over a second name of its folder
         fs::create_directory_symlink(mine, g_dir / "alias");
         for (const fs::path& route : {fs::path("../project/real"), g_dir / "alias/real"}) {
@@ -659,14 +740,14 @@ static const std::map<std::string, std::function<void()>> cases = {
             fs::create_directory_symlink(route, mine / "bin");
             g = check("into_source", {"--only", other_char});
             EXPECT_EQ(g.found(other_char), "sign:fails");
-            EXPECT(fs::exists(g_dir / "work" / other_char / "source/real/sign"));
+            EXPECT(fs::exists(g_dir / "work" / other_char / "source/project/real/sign"));
         }
         // a link that leads out of the project works too if the project itself is named over a link
         fs::create_directories(g_dir / "elsewhere");
         fs::create_directory_symlink(mine, g_dir / "elsewhere/link");
         g_project = (g_dir / "elsewhere/link").string();
         g = check("into_source", {"--only", other_char});
-        EXPECT_EQ(rsob::read_file(g_dir / "work" / other_char / "source/outside.txt"), "x\n");
+        EXPECT_EQ(rsob::read_file(g_dir / "work" / other_char / "source/link/outside.txt"), "x\n");
         g_project = original;
     }},
     {"finished_library", [] {
@@ -692,6 +773,13 @@ static const std::map<std::string, std::function<void()>> cases = {
         g_project = mine.string();
         Got g = check("into_source", only_char);
         EXPECT(everything_is_readable || (g.code == 2 && g.text.find("Could not copy " + (mine / "private").string()) != std::string::npos));
+        // a copy that fails later costs one setting and not the run
+        fs::permissions(mine / "private", fs::perms::owner_all);
+        fs::remove_all(mine / "private");
+        setenv("RSOB_ORIGINAL", mine.c_str(), 1);
+        g = check("locks_the_original", only_char);
+        EXPECT(everything_is_readable || g.status(other_char) == "did not configure");
+        EXPECT(everything_is_readable || g.setting(other_char)["error"].string.find("Could not copy ") == 0);
         g_project = original;
     }},
     {"link_as_build_folder", [] {
@@ -740,8 +828,8 @@ static const std::map<std::string, std::function<void()>> cases = {
         for (const fs::path& named : {longer, mine}) {
             Got g = check("reads_from_above", {"--only", other_char, "--keep"}, {"-DNAMED=" + named.string()});
             EXPECT_EQ(g.found(other_char), "sign_above:fails");
-            const std::string cache = rsob::read_file(g_dir / "work" / other_char / "source/build/CMakeCache.txt");
-            EXPECT(cache.find("NAMED:UNINITIALIZED=" + (named == mine ? g_dir / "work" / other_char / "source" : longer).string() + "\n") != std::string::npos);
+            const std::string cache = rsob::read_file(g_dir / "work" / other_char / "source/project/build/CMakeCache.txt");
+            EXPECT(cache.find("NAMED:UNINITIALIZED=" + (named == mine ? g_dir / "work" / other_char / "source/project" : longer).string() + "\n") != std::string::npos);
         }
         g_project = original;
     }},
@@ -769,24 +857,27 @@ static const std::map<std::string, std::function<void()>> cases = {
     {"nothing_runs_on", [] {
         // Ninja starts every step in a process group of its own
         auto runs = [] {
-            const std::string pid = rsob::trim(rsob::read_file(g_dir / "work/normal/pid"));
+            const std::string pid = rsob::trim(rsob::read_file(g_dir / "work/normal/build/pid"));
             EXPECT(!pid.empty());
             return !rsob::read_file("/proc/" + pid + "/cmdline").empty();
         };
         check("endless_step", {"--only", other_char, "--build-timeout", "3", "--keep"});
         EXPECT(!runs());
-        fs::remove_all(g_dir / "work");
-        std::thread stopped([&] { rsob::run({{"sh", "-c", "echo $$ > \"$0\"; exec \"$@\"", (g_dir / "pid").string(), g_program, g_project, "--only", other_char, "--work", (g_dir / "work").string(), "--", "-DCASE=endless_step"}, {{"CXX", "g++"}, {"CC", "gcc"}}, {}, g_dir / "log.txt", 60}); });
-        while (rsob::read_file(g_dir / "work/normal/pid").empty()) std::this_thread::sleep_for(std::chrono::milliseconds(20));
-        kill(std::stoi(rsob::read_file(g_dir / "pid")), SIGTERM);
-        stopped.join();
-        EXPECT(!runs());
+        for (const int sig : {SIGTERM, SIGQUIT}) {
+            fs::remove_all(g_dir / "work");
+            fs::remove(g_dir / "pid");
+            std::thread stopped([&] { rsob::run({{"sh", "-c", "echo $$ > \"$0\"; exec \"$@\"", (g_dir / "pid").string(), g_program, g_project, "--only", other_char, "--work", (g_dir / "work").string(), "--", "-DCASE=endless_step"}, {{"CXX", "g++"}, {"CC", "gcc"}}, {}, g_dir / "log.txt", 60}); });
+            while (rsob::read_file(g_dir / "work/normal/build/pid").empty()) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            kill(std::stoi(rsob::read_file(g_dir / "pid")), sig);
+            stopped.join();
+            EXPECT(!runs());
+        }
     }},
     {"two_at_once", [] {
         // the second run would delete the builds of the first
         const std::string work = (g_dir / "work").string();
         std::thread first([&] { rsob::run({{g_program, g_project, "--work", work, "--only", other_char, "--json", (g_dir / "first.json").string(), "--", "-DCASE=slow_configure"}, {{"CXX", "g++"}, {"CC", "gcc"}}, {}, g_dir / "first.txt", 0}); });
-        while (!fs::exists(g_dir / "work/normal/started")) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        while (!fs::exists(g_dir / "work/normal/build/started")) std::this_thread::sleep_for(std::chrono::milliseconds(50));
         Got g = check("clean", only_char);
         EXPECT_EQ(g.code, 2);
         EXPECT(g.text.find("in use") != std::string::npos);
