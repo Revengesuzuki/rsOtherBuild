@@ -78,6 +78,77 @@ static const std::map<std::string, std::function<void()>> cases = {
         // what the report tells the reader to run has to exist
         for (const std::string& kept : {std::string("normal"), other_char, std::string("reverse-init")}) EXPECT(fs::exists(g_dir / "work" / kept / "build/CTestTestfile.cmake"));
     }},
+    {"behind", [] {
+        // for each finding, the files that are named, "+" between those that are needed together
+        auto named = [](const Got& g, const std::string& setting) {
+            std::map<std::string, std::string> out;
+            for (const Json& f : g.setting(setting)["findings"].array) {
+                std::vector<std::string> all;
+                for (const Json& group : f["source_files"].array) {
+                    std::vector<std::string> files;
+                    for (const Json& file : group.array) files.push_back(fs::path(file.string).filename().string());
+                    all.push_back(rsob::join(files, "+"));
+                }
+                std::sort(all.begin(), all.end());
+                out[f["test"].string] = rsob::join(all, " ");
+                EXPECT_EQ(all.empty(), !f["source_files_note"].string.empty());
+            }
+            return out;
+        };
+        for (const char* generator : {"Ninja", "Unix Makefiles"}) {
+            if (rsob::find_program(std::string(generator) == "Ninja" ? "ninja" : "make").empty()) continue;
+            Got g = check("behind", only_char, {"-G", generator});
+            auto got = named(g, other_char);
+            EXPECT_EQ(got.size(), 7u);
+            EXPECT_EQ(got["one"], "one.cpp");
+            EXPECT_EQ(got["both"], "first_half.cpp+second_half.cpp");
+            EXPECT_EQ(got["each"], "either.cpp or_this.cpp");
+            EXPECT_EQ(got["at_odds"], "one.cpp+either.cpp");
+            // not the program that starts it, nor the file that a program has written
+            EXPECT_EQ(got["started"], "helper.cpp");
+            EXPECT_EQ(got["written"], "writer.cpp");
+            // this one reads the flags from a file
+            EXPECT_EQ(got["no_file"], "");
+            EXPECT(g.text.find("source file behind it: behind/one.cpp, or a header") != std::string::npos);
+            // the two builds are back in their place, and the command that repeats a test works
+            for (const std::string& name : {std::string("normal"), other_char}) EXPECT(fs::is_directory(fs::symlink_status(g_dir / "work" / name)));
+            for (const char* name : {"normal-set-aside", "changed-set-aside"}) EXPECT(!fs::exists(g_dir / "work" / name));
+            EXPECT(rsob::run({{"ctest", "--test-dir", (g_dir / "work/normal/build").string()}, {}, {}, {}, 0}).ok());
+            EXPECT(!rsob::run({{"ctest", "--test-dir", (g_dir / "work" / other_char / "build").string(), "-R", "^one$"}, {}, {}, {}, 0}).ok());
+        }
+        EXPECT_EQ(named(check("left_on_the_stack", {"--only", "stack-pattern"}), "stack-pattern")["left"], "reads.cpp");
+        Got g = check("planted", {"--skip", "dirty-heap"});
+        EXPECT_EQ(named(g, other_char)["sign"], "sign.cpp");
+        EXPECT_EQ(named(g, "stack-pattern")["stack"], "stack.cpp");
+        EXPECT_EQ(named(g, other_math)["fused"], "fused.cpp");
+        EXPECT_EQ(named(g, "other-compiler")["order"], "order.cpp");
+        EXPECT_EQ(named(g, "no-asserts")["work_in_assert"], "work_in_assert.cpp");
+    }},
+    {"behind_not_searched", [] {
+        auto note = [](const Got& g) { return g.setting(other_char)["findings"].array.at(0)["source_files_note"].string; };
+        EXPECT(note(check("pinned_half", {"--only", other_char, "--drop-objects"})).find("--drop-objects") != std::string::npos);
+        Got g = check("pinned_half", {"--only", other_char, "--search-time", "0"});
+        EXPECT_EQ(note(g), "");
+        EXPECT(g.text.find("behind it") == std::string::npos);
+        // what is left when a run is stopped in the middle of the search does not get in the way of the next one
+        const fs::path work = g_dir / "work";
+        fs::rename(work / other_char, work / "changed-set-aside");
+        fs::create_directory(work / "normal-set-aside");
+        fs::create_directory_symlink("normal", work / other_char);
+        EXPECT_EQ(check("pinned_half", only_char).found(other_char), "sign:fails");
+        EXPECT(!fs::exists(work / "changed-set-aside"));
+        EXPECT(!fs::exists(work / "normal-set-aside"));
+        // but a link that leads elsewhere is not ours
+        fs::remove_all(work / other_char);
+        fs::create_directory_symlink(g_dir, work / other_char);
+        EXPECT_EQ(check("pinned_half", only_char).code, 2);
+        fs::remove(work / other_char);
+        // a test that hangs takes long to repeat
+        g = check("hang", {"--only", other_char, "--test-timeout", "3", "--search-time", "2"});
+        EXPECT_EQ(g.found(other_char), "eof:hangs");
+        EXPECT(note(g).find("--search-time") != std::string::npos);
+        EXPECT_EQ(check("hang", {"--only", other_char, "--test-timeout", "3"}).setting(other_char)["findings"].array.at(0)["source_files"].array.size(), 1u);
+    }},
     {"clean", [] {
         Got g = check("clean", {"--strict"});
         EXPECT_EQ(g.code, 0);

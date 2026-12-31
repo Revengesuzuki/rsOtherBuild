@@ -11,6 +11,7 @@
 #include "expect.h"
 #include "json.h"
 #include "junit.h"
+#include "locate.h"
 #include "text.h"
 #include "tree.h"
 #include "verdict.h"
@@ -252,7 +253,71 @@ static void links() {
     EXPECT(same > 50 && outside > 50);
 }
 
+// Hides groups of parts that make a test fail and looks for them.
+static void groups() {
+    std::mt19937 random(1);
+    auto holds = [](const Parts& all, const Parts& some) { return std::includes(all.begin(), all.end(), some.begin(), some.end()); };
+    int most = 0;
+    for (int round = 0; round < 3000; ++round) {
+        const size_t n = 1 + random() % 300;
+        Parts all, left;
+        while (all.size() < n) all.insert(random() % 1000);
+        left = all;
+        std::set<Parts> hidden;
+        for (size_t g = 1 + random() % 5; g > 0 && !left.empty(); --g) {
+            Parts group;
+            for (size_t k = 1 + (random() % 3 == 0 ? random() % 3 : 0); k > 0 && !left.empty(); --k) {
+                auto it = std::next(left.begin(), static_cast<long>(random() % left.size()));
+                group.insert(*it);
+                left.erase(it);
+            }
+            hidden.insert(group);
+        }
+        int runs = 0;
+        const Search s = find_groups(all, [&](const Parts& p, const Parts&) {
+            ++runs;
+            return std::any_of(hidden.begin(), hidden.end(), [&](const Parts& g) { return holds(p, g); }) ? Trial::fails : Trial::passes;
+        }, 1);
+        EXPECT(std::set<Parts>(s.groups.begin(), s.groups.end()) == hidden);
+        most = std::max(most, runs);
+    }
+    EXPECT(most < 200);
+
+    // whatever a test does, a file is only named if the test fails with it and passes with all the others
+    int named = 0;
+    for (int round = 0; round < 20000; ++round) {
+        std::map<Parts, Trial> ends;
+        Parts all;
+        for (size_t i = 0; i < 1 + random() % 6; ++i) all.insert(i);
+        auto end = [&](const Parts& p, const Parts&) {
+            const auto pick = random() % 3;
+            return ends.emplace(p, p.empty() ? Trial::passes : p == all ? Trial::fails : pick == 0 ? Trial::passes : pick == 1 ? Trial::fails : Trial::other).first->second;
+        };
+        const Search s = find_groups(all, end, 2);
+        EXPECT(s.groups.empty() != s.why_not.empty());
+        Parts rest = all;
+        for (const Parts& g : s.groups) {
+            EXPECT(ends.at(g) == Trial::fails);
+            for (size_t p : g) rest.erase(p);
+        }
+        if (!s.groups.empty()) { ++named; EXPECT(ends.at(rest) == Trial::passes); }
+    }
+    EXPECT(named > 1000);
+
+    // part 5 reads what parts 2, 7 and 8 leave behind, so the test fails with any of them, and not at all once it is cured
+    const Parts ten = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9};
+    const Run reads = [](const Parts& p, const Parts& cured) { return cured.count(5) == 0 && (p.count(2) || p.count(5) || p.count(7) || p.count(8)) ? Trial::fails : Trial::passes; };
+    EXPECT(find_groups(ten, reads, 1, true).groups == std::vector<Parts>{{5}});
+    EXPECT_EQ(find_groups(ten, [&](const Parts& p, const Parts&) { return reads(p, {}); }, 1, false).groups.size(), 4u);
+
+    // a result that changes from run to run is no result
+    int turn = 0;
+    const Search s = find_groups({1, 2, 3}, [&](const Parts& p, const Parts&) { return p.empty() ? Trial::passes : p.size() == 3 || ++turn % 2 == 0 ? Trial::fails : Trial::passes; }, 3);
+    EXPECT(s.groups.empty());
+}
+
 int main() {
+    groups();
     text();
     json();
     junit();
