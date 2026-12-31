@@ -26,3 +26,4 @@ jobs:
           test "${{ steps.check.outcome }}" = failure
           test "${{ steps.check.outputs.findings }}" = 1
           grep -q '"test": "read_settings", "kind": "hangs"' "$REPORT"
+          grep -q '"source_files": \[\["read_settings.cpp"\]\]' "$REPORT"

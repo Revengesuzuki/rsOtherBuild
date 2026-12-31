@@ -39,5 +39,12 @@ jobs:
           cmake-args: -DCASE=clean
           only: unsigned-char dirty-heap
           options: --strict
+      - name: Action with a report of its own name
+        uses: ./
+        with:
+          source: tests/project
+          cmake-args: -DCASE=clean
+          only: dirty-heap
+          options: --json=other.json
       - name: The first one had to fail, and its report has to be still there
-        run: test "${{ steps.planted.outcome }}" = failure && test "${{ steps.planted.outputs.findings }}" -ge 6 && grep -q work_in_assert "${{ steps.planted.outputs.report }}"
+        run: test "${{ steps.planted.outcome }}" = failure && test "${{ steps.planted.outputs.findings }}" -ge 6 && grep -q '"source_files": \[\["work_in_assert.cpp"\]\]' "${{ steps.planted.outputs.report }}"
