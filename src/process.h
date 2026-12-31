@@ -24,6 +24,9 @@ Exit run(const Command& c);
 // Runs a short command and returns what it printed to stdout; empty if it failed.
 std::string capture(const std::vector<std::string>& argv);
 // Full path of a program, or empty.
+// Takes "." and the like out of PATH. Otherwise a file in the current folder, which is often the project
+// itself, could run in place of cmake or a compiler.
+void drop_relative_path_entries();
 std::string find_program(const std::string& name);
 // Ctrl+C stops the running child as well.
 void install_signal_handlers();

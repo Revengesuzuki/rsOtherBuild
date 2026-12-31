@@ -41,6 +41,8 @@ void install_signal_handlers() {
 
 Exit run(const Command& c) {
     std::vector<std::string> argv = c.argv, env;
+    // CMake looks for itself by the name it was called with, and in the current folder first.
+    if (std::string found = find_program(argv[0]); !found.empty()) argv[0] = found;
     for (char** e = environ; *e; ++e) {
         std::string entry = *e;
         bool replaced = false;
@@ -102,6 +104,16 @@ std::string capture(const std::vector<std::string>& argv) {
     std::string out = e.ok() ? read_file(name) : std::string();
     unlink(name);
     return out;
+}
+
+void drop_relative_path_entries() {
+    const char* path = std::getenv("PATH");
+    if (!path) return;
+    std::string kept;
+    std::stringstream dirs(path);
+    for (std::string d; std::getline(dirs, d, ':');)
+        if (!d.empty() && d[0] == '/') kept += (kept.empty() ? "" : ":") + d;
+    setenv("PATH", kept.empty() ? "/usr/bin:/bin" : kept.c_str(), 1);
 }
 
 std::string find_program(const std::string& name) {

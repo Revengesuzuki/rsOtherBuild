@@ -153,9 +153,18 @@ private:
     }
 
     void prepare() {
-        work_ = fs::absolute(o_.work);
+        work_ = fs::absolute(o_.work).lexically_normal();
+        if (!work_.has_filename()) work_ = work_.parent_path();
+        // Build folders are deleted without asking, so nothing of the user's may lie in the work folder.
+        const fs::path project = fs::canonical(o_.source), real_work = fs::weakly_canonical(work_);
+        if (std::mismatch(real_work.begin(), real_work.end(), project.begin(), project.end()).first == real_work.end())
+            throw std::runtime_error("The project lies in the work folder " + work_.string() + ", where old builds are deleted. Pick another folder with --work.");
         if (fs::exists(work_) && !fs::is_empty(work_) && !fs::exists(work_ / marker))
             throw std::runtime_error(work_.string() + " already has files that are not from rsotherbuild. Pick another folder with --work.");
+        // A link could lead the deletes and writes below somewhere else. rsotherbuild makes none here.
+        if (fs::exists(work_))
+            for (const auto& e : fs::directory_iterator(work_))
+                if (e.is_symlink()) throw std::runtime_error(e.path().string() + " is a link, and rsotherbuild makes no links there. Delete it or pick another folder with --work.");
         fs::remove_all(work_ / set_aside);  // left behind if the last run was stopped at a bad moment
         fs::create_directories(work_ / "logs");
         std::ofstream(work_ / marker) << "Folder used by rsotherbuild. It can be deleted.\n";
@@ -204,7 +213,25 @@ private:
 
     void drop(const Tree& t) const {
         std::error_code ec;
-        if (fs::exists(work_ / marker) && t.root.parent_path() == work_) fs::remove_all(t.root, ec);
+        if (!fs::exists(work_ / marker) || t.root.parent_path() != work_) return;
+        fs::remove_all(t.root, ec);
+        if (!ec) return;
+        // tests can leave folders behind that are read-only
+        auto open = [](const fs::path& p) {
+            std::error_code ignored;
+            fs::permissions(p, fs::perms::owner_all, fs::perm_options::add, ignored);
+        };
+        if (!fs::is_directory(fs::symlink_status(t.root, ec))) return;
+        open(t.root);
+        for (fs::recursive_directory_iterator it(t.root, ec), end; !ec && it != end; it.increment(ec))
+            if (fs::is_directory(it->symlink_status(ec))) open(it->path());
+        fs::remove_all(t.root, ec);
+    }
+
+    // Before a build. Files of an earlier one would mix with it.
+    void make_room(const Tree& t) const {
+        drop(t);
+        if (fs::exists(fs::symlink_status(t.root))) throw std::runtime_error("Could not delete " + t.root.string() + ", which an earlier run has left behind.");
     }
 
     // Gives a build its folder, and its own copy of the source if the project needs that.
@@ -244,7 +271,7 @@ private:
     }
 
     bool normal_in_copy(Report& r) {
-        drop(base_);
+        make_room(base_);
         copies_ = true;
         place(base_, "normal");
         base_.normal_dir = base_.dir;
@@ -255,7 +282,7 @@ private:
 
     bool normal(Report& r) {
         say_(base_.generator == "Ninja" ? "normal build" : "normal build with Make");
-        drop(base_);
+        make_room(base_);
         r.compiler = trim(split_lines(capture({cxx_, "--version"}) + "\n").front());
         auto start = fs::last_write_time(work_ / marker);
         if (!configure(base_)) {
@@ -498,7 +525,7 @@ private:
         double t0 = now();
         add_before(t.cflags, flags);
         add_before(t.cxxflags, flags);
-        drop(t);
+        make_room(t);
         bool ok = try_together(group, t, flags, base);
         for (auto& x : group) {
             if (!ok) break;
@@ -527,7 +554,7 @@ private:
         };
         if (!configure(t)) return false;
         if (measure()) {
-            drop(t);
+            make_room(t);
             t.config_flags = flags;
             if (!configure(t)) return false;
             measure();
@@ -556,7 +583,7 @@ private:
         t.name = s.name;
         if (s.rebuild) {
             place(t, s.name);
-            drop(t);
+            make_room(t);
             add_before(t.cflags, s.flags);
             add_before(t.cxxflags, s.flags);
             add(t.ldflags, x.setting.ldflags);
@@ -566,7 +593,7 @@ private:
             if (ok && from_commands) {
                 x.reach = measure();
                 if (x.reach.applied == 0 && x.reach.missing > 0 && !s.flags.empty()) {
-                    drop(t);
+                    make_room(t);
                     t.config_flags = s.flags;
                     ok = configure(t);
                     if (ok) x.reach = measure();
@@ -675,7 +702,7 @@ private:
     void blame_fusing(SettingResult& x, const Tree& fused) {
         Tree t = fused;
         place(t, "fused-math-control");
-        drop(t);
+        make_room(t);
         t.cflags = base_.cflags;
         t.cxxflags = base_.cxxflags;
         add_before(t.cflags, fused_math_control_flags());

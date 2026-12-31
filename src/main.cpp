@@ -130,7 +130,7 @@ int run(int argc, char** argv) {
         else o.source = args[i];
     }
     if (o.source.empty()) throw std::runtime_error("Name the project folder to check. See --help.");
-    if (!std::filesystem::exists(o.source / "CMakeLists.txt")) throw std::runtime_error("There is no CMakeLists.txt in " + o.source.string());
+    if (!std::filesystem::is_regular_file(o.source / "CMakeLists.txt")) throw std::runtime_error("There is no CMakeLists.txt in " + o.source.string());
     check_cmake();
 
     rsob::Report r = rsob::check(o, [](const std::string& step) { std::cerr << "rsotherbuild: " << step << std::endl; });
@@ -152,6 +152,7 @@ int run(int argc, char** argv) {
 
 int main(int argc, char** argv) {
     rsob::install_signal_handlers();
+    rsob::drop_relative_path_entries();
     try {
         return run(argc, argv);
     } catch (const std::exception& e) {
