@@ -40,6 +40,11 @@ elseif(CASE STREQUAL "reads_from_above")
 elseif(CASE STREQUAL "read_only")
   sample(ok)
   add_test(NAME locks COMMAND sh -c "mkdir -p locked && touch locked/file && chmod 500 locked")
+elseif(CASE STREQUAL "own_compiler")
+  # whatever compiler it is asked to use
+  find_program(CLANG NAMES clang++ REQUIRED)
+  set(CMAKE_CXX_COMPILER ${CLANG})
+  sample(sign)
 elseif(CASE STREQUAL "missing_input")
   # Ninja does nothing at all if one input is missing, Make builds the rest
   sample(sign)
