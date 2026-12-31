@@ -39,5 +39,5 @@ jobs:
           cmake-args: -DCASE=clean
           only: unsigned-char dirty-heap
           options: --strict
-      - name: The first one had to fail
-        run: test "${{ steps.planted.outcome }}" = failure && test "${{ steps.planted.outputs.findings }}" -ge 6
+      - name: The first one had to fail, and its report has to be still there
+        run: test "${{ steps.planted.outcome }}" = failure && test "${{ steps.planted.outputs.findings }}" -ge 6 && grep -q work_in_assert "${{ steps.planted.outputs.report }}"
