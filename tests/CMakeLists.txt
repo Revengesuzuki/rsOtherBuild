@@ -6,7 +6,7 @@ add_executable(cases cases.cpp)
 target_link_libraries(cases PRIVATE rsob)
 foreach(name IN ITEMS
     asserts_stay_on build_fails build_folder_in_source build_timeout ccache chain clean command_line crash cpu_flags_to_blame disk_full drop_objects fast finished_library folder_behind_a_link folder_in_an_argument folders_for_cmake hang ignored_signals killed library_not_found link_as_build_folder links_in_source lto markdown
-    missing_compiler names_of_the_other_kind no_asserts ninja_gives_up normal_build_failures not_applied nothing_linked odd_test_names other_language own_compiler own_flags_are_kept partly_applied parts_missing parts_missing_elsewhere parts_missing_leftovers parts_missing_wrong_content planted program_in_current_folder programs_in_source repeat_limit
+    missing_compiler names_of_the_other_kind no_asserts ninja_gives_up normal_build_failures not_applied nothing_linked nothing_runs_on odd_test_names other_language own_compiler own_flags_are_kept partly_applied parts_missing parts_missing_elsewhere parts_missing_leftovers parts_missing_wrong_content planted program_in_current_folder programs_in_source repeat_limit
     same_as_normal second_route separate_target tests_in_a_subfolder tests_in_two_subfolders tests_switched_off too_slow two_at_once unreadable_folder unsteady work_folder wrong_way_round)
   add_test(NAME case.${name} COMMAND cases $<TARGET_FILE:rsotherbuild> ${CMAKE_CURRENT_SOURCE_DIR}/project ${CMAKE_CURRENT_BINARY_DIR}/case ${name})
   set_tests_properties(case.${name} PROPERTIES TIMEOUT 600)

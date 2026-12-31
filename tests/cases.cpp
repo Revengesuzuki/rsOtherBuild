@@ -615,6 +615,10 @@ static const std::map<std::string, std::function<void()>> cases = {
         EXPECT_EQ(check("clean", only_char).code, 2);
         EXPECT(fs::exists(work / "normal/mine.txt"));
         g_project = original;
+        // CMake takes the part up to a semicolon for a path of its own, and deletes what it finds there
+        put(g_dir / "notes");
+        EXPECT_EQ(check("clean", {"--only", other_char, "--work", (g_dir / "notes;old").string()}).code, 2);
+        EXPECT_EQ(rsob::read_file(g_dir / "notes"), "keep me\n");
         // a slash at the end changes nothing
         EXPECT_EQ(check("clean", {"--only", other_char, "--work", work.string() + "2/"}).code, 0);
         EXPECT(!fs::exists(work.string() + "2/normal"));
@@ -761,6 +765,22 @@ static const std::map<std::string, std::function<void()>> cases = {
         kill(std::stoi(rsob::read_file(g_dir / "pid")), SIGHUP);
         run.join();
         EXPECT(rsob::read_file(g_dir / "log.txt").find("The normal build had errors") != std::string::npos);
+    }},
+    {"nothing_runs_on", [] {
+        // Ninja starts every step in a process group of its own
+        auto runs = [] {
+            const std::string pid = rsob::trim(rsob::read_file(g_dir / "work/normal/pid"));
+            EXPECT(!pid.empty());
+            return !rsob::read_file("/proc/" + pid + "/cmdline").empty();
+        };
+        check("endless_step", {"--only", other_char, "--build-timeout", "3", "--keep"});
+        EXPECT(!runs());
+        fs::remove_all(g_dir / "work");
+        std::thread stopped([&] { rsob::run({{"sh", "-c", "echo $$ > \"$0\"; exec \"$@\"", (g_dir / "pid").string(), g_program, g_project, "--only", other_char, "--work", (g_dir / "work").string(), "--", "-DCASE=endless_step"}, {{"CXX", "g++"}, {"CC", "gcc"}}, {}, g_dir / "log.txt", 60}); });
+        while (rsob::read_file(g_dir / "work/normal/pid").empty()) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        kill(std::stoi(rsob::read_file(g_dir / "pid")), SIGTERM);
+        stopped.join();
+        EXPECT(!runs());
     }},
     {"two_at_once", [] {
         // the second run would delete the builds of the first
