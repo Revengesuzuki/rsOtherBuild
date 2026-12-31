@@ -13,6 +13,7 @@ First release target: 10 January 2027. Final release: 23 January 2027.
 | `stack-pattern` | local variables without an initial value hold a pattern | yes |
 | `fused-math` (on ARM `split-math`) | `a*b+c` may be computed with a single rounding, or on ARM never is | yes |
 | `other-compiler` | Clang in place of GCC, or GCC in place of Clang | yes |
+| `other-library` | the C++ library libc++ in place of libstdc++, both with Clang | yes |
 | `reverse-init` | globals in different source files are set up in the opposite order | yes |
 | `no-asserts` | `assert` is compiled out, as in a CMake release build | yes |
 
@@ -30,7 +31,7 @@ The standard leaves four of these to the compiler: the sign of `char`, fused ari
 6. A file that compiles normally and stops the build under `unsigned-char` or `signed-char` is a finding. Under other settings a failed build is only mentioned.
 7. Flags that the user passes come after the flags of a setting, so they win.
 8. Anything that was not checked is never called passed.
-9. A test that fails where part of the setting's build is missing is listed and not counted, unless it passes in a copy of the normal build that lacks the same files. A test that ends with SIGKILL, or whose program finds no shared library, is not counted either.
+9. A test that fails where part of the setting's build is missing is listed and not counted, unless it passes in a copy of the normal build that lacks the same files. A test that ends with SIGKILL, or whose program finds no shared library, is not counted either. Under `other-library`, neither is one whose program loads both libraries.
 
 The exit code is 1 when there is at least one finding.
 
@@ -629,7 +630,7 @@ After that, 13 sample projects were run with Ninja and with Make and with six se
 - strace, in a project with files named `cmake`, `ninja`, `g++` and so on: none of them ran, there was no network connection, and nothing was written outside of the work folder and `/tmp`
 - eight odd sets of inputs for the action
 
-The number of rounds in a row that found nothing is still zero, so the code of 1.0.0 needs one more round.
+The number of rounds in a row that found nothing was still zero, so the code of 1.0.0 needed one more round.
 
 The test suite passed as an ordinary user with Ninja, with Make, and with the address and undefined behaviour checkers. Not tried: the search on file systems other than ext4 and tmpfs, on a build of more than a few hundred files, and with C++20 modules.
 
@@ -660,6 +661,18 @@ The comparison of files before and after a run was repeated with projects from G
 
 The test suite passed as an ordinary user with Ninja, with Make, and with the address and undefined behaviour checkers. Not tried: modules on x86-64 outside of the test suite, header units, and `import std`.
 
+The ninth round was done on the code of version 2.0.0, on 31 December 2026, and found nothing. It is the first one that counts for this code.
+
+- All code that is new since 1.0.1 was read again.
+- The test suite passed as an ordinary user with Ninja, with Make, and with the address and undefined behaviour checkers.
+- The files before and after a run were compared for 10 sample projects with Ninja and Make and the six option sets of the seventh round, 120 runs, and for 10 projects from GitHub, 20 runs. Nothing changed in the project, next to it, in the home folder or in `/tmp`, apart from the cache of ccache. The same was true for a read-only project.
+- Disks of 12 sizes from 0.7 to 6 MB: a build that did not fit was listed as such, and there was no false finding.
+- 18 runs stopped at a random moment by one of four signals left no process and no temporary file, and the next run was complete.
+- strace, in a project with files named `cmake`, `ninja`, `clang++`, `ldd` and so on: none of them ran, there was no network connection, and nothing was written outside of the work folder and `/tmp`.
+- 9 unusual names for the project and the work folder. The one with a semicolon is refused, as before.
+
+This round ran on an ARM machine. On x86-64, only the test suite and the archive were run, on a GitHub runner. The action has not changed since the seventh round, so its odd inputs were not tried again.
+
 ## Schedule
 
 Changed on 31 December 2026. The versions 1.0.0, 2.0.0 and 3.0.0 come one after the other, and each has one large new feature that a user notices. Fixes, checks and documentation go into versions with a small number.
@@ -669,7 +682,7 @@ Changed on 31 December 2026. The versions 1.0.0, 2.0.0 and 3.0.0 come one after 
 | 0.9.0 | the fixes of the sixth round |
 | 1.0.0 | name the source files behind a finding, see below. Released on 31 December 2026 |
 | 1.0.1 | the fixes of the eighth round |
-| 2.0.0 | a new setting, `other-library`, see below. Not started |
+| 2.0.0 | a new setting, `other-library`, see below |
 | 3.0.0 | the tests on a real other machine, see below. Not started |
 
 Each of the three is released when its tests pass on x86-64 and ARM, when a round of checks over the new code finds nothing, and when the comparison of files before and after a run has been done again with it. It is also tried on real projects first. The aim is to be done by 7 January 2027, 00:00. If that is too short, the checks stay and the version waits.
@@ -714,7 +727,34 @@ The test suite has samples with two files that are only wrong together, two that
 
 The tool changes the compiler, but both compilers use the same standard library, libstdc++. The standard leaves a lot to the library: the order of elements in `std::unordered_map`, the order in which `std::sort` leaves equal elements, what a string holds after a move, the numbers that `std::uniform_int_distribution` gives, and which headers include which. A test that relies on one of these passes on every Linux machine and fails on macOS, on FreeBSD and on Android, which use libc++. None of the seven settings shows that.
 
-A new setting `other-library` will build the project with Clang and libc++. The program has to be compared with a build with Clang and libstdc++, or a difference between compilers would be blamed on the library. A project that links a finished C++ library which was built with libstdc++ can't be linked, and has to be listed as such and not as a finding.
+What was planned: a new setting `other-library` builds the project with Clang and libc++. The program has to be compared with a build with Clang and libstdc++, or a difference between compilers would be blamed on the library. A project that links a finished C++ library which was built with libstdc++ can't be linked, and has to be listed as such and not as a finding.
+
+### What it does
+
+- If Clang makes the normal build, that build is what the new one is compared with. If GCC does, the build of `other-compiler` takes its place, or an extra one if that setting is left out. A test counts only if it passes there three times and fails three times with libc++.
+- A test that does not pass with Clang and libstdc++ can't be compared. The report gives the number, and the first error of that build if it had one.
+- A finished library with a `std::string` in its interface can't be linked. The tests that need it are listed as missing parts. If the string is hidden inside a struct, the program links and goes wrong, because the two libraries lay the struct out differently. So for a test that fails, the tool asks `ldd` whether its program loads both libraries, and does not count it then.
+- A project that does not compile with libc++ is only mentioned. That can be a missing `#include`, but also something that this version of libc++ does not have yet.
+
+There is no search for the source file. It needs object files of both builds in one program. A function with a standard type among its parameters has another name with libc++, so most C++ files of the two builds don't fit together, and for the rest nothing would warn of a struct with two layouts.
+
+What is not noticed: a finished library that a program loads while it runs, and a test script that starts a program under a name that does not appear in its command.
+
+### Result
+
+Mistakes were planted in 9 open source projects from GitHub, one at a time. A `return` was drawn at random, and it gives back a wrong value if a hash table, a sort, a random number or the size of a string is not as in libstdc++. As a counter-check, some gave a wrong value under Clang with any library.
+
+| | Number |
+|---|---|
+| Planted mistakes that depend on the library | 24 |
+| of these, reported as a finding | 21 |
+| of these, in a test that could not be compared | 3 |
+| Mistakes that depend on the compiler only | 9 |
+| of these, blamed on the library | 0 |
+
+- The three are from one project, whose test programs did not link with Clang there because a library of Clang was missing. The report said that these tests were not compared, but not why. It does now.
+- 12 projects were checked without a planted mistake. None had a difference. So this trial says nothing about how often a real project has such a mistake.
+- Not tried on real projects: finished C++ libraries that were built with libstdc++. Only the samples of the test suite have them.
 
 ## The feature of version 3.0.0: a real other machine
 

@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.0.0
+
+There is an eighth setting, `other-library`. It builds the project with Clang and libc++, the C++ standard library of macOS, FreeBSD and Android, and shows which tests rely on something that only libstdc++ does: the order in a `std::unordered_map`, where `std::sort` leaves equal elements, the numbers of a `std::uniform_int_distribution`.
+
+- The build is compared with one by the same Clang with libstdc++, so a difference between GCC and Clang is not taken for one between the libraries. If GCC makes the normal build, that is the build of `other-compiler`, or an extra one if you leave that setting out.
+- A test that needs a finished library built with libstdc++ is listed and not counted, whether the program can't be linked or loads both libraries.
+- The setting needs Clang, `libc++-dev` and `libc++abi-dev`. Without them it is listed as not available. With `--strict` that makes the exit code 3, so install them or add `--skip other-library`.
+- In the JSON there is a new kind, `linked to both libraries`, a new status, `not compared`, and `tests_not_compared` for each setting.
+- For findings of this setting there is no search for the source file, because object files made for two libraries can't be linked together.
+
 ## 1.0.1
 
 Fixes in the search for the source file, for findings of `stack-pattern` where more than one file makes the test fail. The report said "not found" there although there was an answer.

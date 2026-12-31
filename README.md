@@ -9,7 +9,7 @@ while ((c = fgetc(f)) != EOF) { /* ... */ }
 
 On an ordinary PC this loop ends. On ARM Linux, where plain `char` is unsigned, it never does. The C++ standard allows both. A test suite that only ever runs with one compiler, on one kind of machine, has no way to notice.
 
-rsOtherBuild takes a CMake project and builds it again under seven other settings. It runs the CTest suite you already have in each build, and names the tests that pass normally and break under one of them. Then it looks for the source file behind each:
+rsOtherBuild takes a CMake project and builds it again under eight other settings. It runs the CTest suite you already have in each build, and names the tests that pass normally and break under one of them. Then it looks for the source file behind each:
 
 ```console
 $ rsotherbuild example
@@ -20,6 +20,7 @@ Normal build with g++ (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0: 2 tests pass twic
   stack-pattern   no difference in 2 tests
   fused-math      no difference in 2 tests
   other-compiler  no difference in 2 tests
+  other-library   no difference in 2 tests
   reverse-init    no difference in 2 tests
   no-asserts      no difference in 2 tests
 
@@ -41,13 +42,13 @@ You don't change your tests or link anything into them.
 
 Linux with glibc, on x86-64 and on 64-bit ARM. It does not build on Windows or macOS.
 
-You need CMake 3.21 or newer, and GCC or Clang for your project. Two settings need more: `other-compiler` wants both GCC and Clang, and `reverse-init` wants LLD. Without them those two are listed as not available and the rest still runs. On Ubuntu this installs everything:
+You need CMake 3.21 or newer, and GCC or Clang for your project. Three settings need more: `other-compiler` wants both GCC and Clang, `other-library` wants Clang and libc++, and `reverse-init` wants LLD. Without them those are listed as not available and the rest still runs. On Ubuntu this installs everything:
 
 ```sh
-sudo apt install cmake ninja-build g++ clang lld
+sudo apt install cmake ninja-build g++ clang lld libc++-dev libc++abi-dev
 ```
 
-It was tested with GCC 13, Clang 18.1, LLD 18 and CMake 3.28 and 3.31 on Ubuntu 24.04. On ARM the full test suite passes on a GitHub runner, and three real projects were checked under emulation.
+It was tested with GCC 13, Clang 18.1, LLD 18, libc++ 18 and CMake 3.28 and 3.31 on Ubuntu 24.04. On ARM the full test suite passes on a GitHub runner, and three real projects were checked under emulation.
 
 ## Install and run
 
@@ -56,8 +57,8 @@ It was tested with GCC 13, Clang 18.1, LLD 18 and CMake 3.28 and 3.31 on Ubuntu 
 Each [release](https://github.com/Revengesuzuki/rsOtherBuild/releases) has an archive for x86-64 and one for ARM. The program inside is a single file with no libraries to install:
 
 ```sh
-tar xzf rsotherbuild-1.0.1-linux-x86_64.tar.gz
-./rsotherbuild-1.0.1-linux-x86_64/bin/rsotherbuild path/to/project
+tar xzf rsotherbuild-2.0.0-linux-x86_64.tar.gz
+./rsotherbuild-2.0.0-linux-x86_64/bin/rsotherbuild path/to/project
 ```
 
 To build it yourself you need a C++20 compiler:
@@ -68,7 +69,7 @@ cmake --build build
 ./build/rsotherbuild path/to/project
 ```
 
-The folder `example` in this repository holds the small project from the top of this page. It takes about four minutes, because the tool waits seven times for a test that never ends.
+The folder `example` in this repository holds the small project from the top of this page. It takes about four minutes, because the tool waits several times for a test that never ends.
 
 Arguments for your project's own CMake go after `--`:
 
@@ -110,14 +111,14 @@ If no test passes at first, the builds are done in a folder inside the copies, b
 
 ### Time
 
-Every setting except `dirty-heap` is a full build. On 53 projects a complete run took about six times as long as the normal build and its two test runs, and that was with one setting fewer. Two options shorten it:
+Every setting except `dirty-heap` is a full build. On 53 projects a complete run took about six times as long as the normal build and its two test runs, and that was with two settings fewer. Two options shorten it:
 
-- `--fast` first puts every setting that only adds flags into one build. `other-compiler` and `no-asserts` still get their own. If all tests pass in the shared build, its settings are done. If one fails, they are built one by one as usual, so a finding still names one setting. It cut the time by 48% on eight projects without a finding. With a finding it takes longer than a normal run. Two settings could in theory hide each other's effect in the shared build, which is why it is not the default.
+- `--fast` first puts every setting that only adds flags into one build. `other-compiler`, `other-library` and `no-asserts` still get their own. If all tests pass in the shared build, its settings are done. If one fails, they are built one by one as usual, so a finding still names one setting. It cut the time by 48% on eight projects without a finding. With a finding it takes longer than a normal run. Two settings could in theory hide each other's effect in the shared build, which is why it is not the default.
 - `--ccache` compiles through [ccache](https://ccache.dev). The first run was 16% faster on the same eight projects, a second run on unchanged code 73%.
 
 <picture><source media="(prefers-color-scheme: light)" srcset="docs/images/art/divider-light.webp"><img width="100%" src="docs/images/art/divider-dark.webp" alt=""></picture>
 
-## The seven settings
+## The eight settings
 
 On x86-64:
 
@@ -128,10 +129,15 @@ On x86-64:
 | `stack-pattern` | `-ftrivial-auto-var-init=pattern` | local variables and members nobody set |
 | `fused-math` | `-march=x86-64-v3 -ffp-contract=fast` | exact comparisons of floating point results |
 | `other-compiler` | Clang for GCC, or GCC for Clang | reliance on the order in which arguments are evaluated |
+| `other-library` | Clang with libc++, compared with Clang and libstdc++ | reliance on the order in a `std::unordered_map`, on where `std::sort` leaves equal elements, on the numbers a `std::uniform_int_distribution` gives |
 | `reverse-init` | LLD with `--shuffle-sections=.init_array*=-1` | a global that needs another file's global to be ready |
 | `no-asserts` | `-DNDEBUG` | work that is done inside an `assert` |
 
 `dirty-heap` and `stack-pattern` don't stand for a different platform. They make reads of unset memory visible, and such a read is a mistake everywhere.
+
+`other-library` shows what your tests rely on in libstdc++ that the standard leaves open. macOS, FreeBSD and Android use libc++, so a test that fails here can fail there. libc++ comes with Clang. If your normal build is done with GCC, the tool compares with a second build, by Clang with libstdc++, so that a difference between the compilers isn't blamed on the library. That is the build of `other-compiler` if this setting runs too. A test that already fails in it can't be compared and is counted in the report.
+
+A finished library that was built with libstdc++, for example one from a package, often can't be linked with libc++. Tests that need it are listed and not counted. The same goes for a test that fails and whose program loads both libraries.
 
 `no-asserts` is what CMake does by default in a Release build. The other builds leave asserts on, because many test suites are made of them. A test like that checks nothing under `no-asserts` and passes.
 
@@ -169,6 +175,7 @@ Whatever kept a test from being checked is spelled out:
 | applied to 20 of 64 source files | the same, for some files only |
 | same as normal | the normal build already behaves this way |
 | did not configure, did not build | comes with the first error |
+| not compared | for `other-library`: no test passes with Clang and libstdc++ |
 | not available | a compiler, LLD or a CPU feature is missing, or GCC builds the project with `-flto`, which LLD can't link |
 
 Exit codes: `0` nothing found, `1` at least one difference, `2` the check could not run. With `--strict` the code is `3` if nothing was found but something went unchecked.
@@ -189,7 +196,7 @@ A file is only named if the test fails every time with this file alone changed, 
 | `src/a.cpp in mylib` | the project compiles this file more than once, and it is the one in the target `mylib` |
 | not found, because ... | the check above did not work out. Often the cause is not in an object file, but in a file that CMake or a script writes |
 
-This works for `unsigned-char`, `stack-pattern`, `fused-math`, `other-compiler` and `no-asserts`. The other two settings don't change object files. Assembler files and languages other than C and C++ are not searched.
+This works for `unsigned-char`, `stack-pattern`, `fused-math`, `other-compiler` and `no-asserts`. `dirty-heap` and `reverse-init` don't change object files. There is no search for `other-library` either: functions with a `std::string` or `std::vector` among their parameters have other names there, so object files of the two builds can't be linked together. Assembler files and languages other than C and C++ are not searched.
 
 The search links and runs the test again about ten to twenty times for each finding, and a test that hangs has to run into its limit in about half of them. After ten minutes for one setting it stops. `--search-time` sets another limit in seconds, and 0 turns the search off.
 
@@ -203,13 +210,13 @@ The search links and runs the test again about ten to twenty times for each find
 runs-on: ubuntu-24.04  # or ubuntu-24.04-arm
 steps:
   - uses: actions/checkout@v5
-  - uses: Revengesuzuki/rsOtherBuild@v1.0.1
+  - uses: Revengesuzuki/rsOtherBuild@v2.0.0
     with:
       cmake-args: |
         -DMYLIB_TESTS=ON
 ```
 
-The job fails if there is a finding, and the result appears in the job summary. The inputs `source`, `only`, `skip` and `options` match the command line, and the outputs are `findings` and `report`, the path of the JSON file. [rsOtherBuild-example](https://github.com/Revengesuzuki/rsOtherBuild-example) is a small project that uses it.
+The job fails if there is a finding, and the result appears in the job summary. The inputs `source`, `only`, `skip` and `options` match the command line, and the outputs are `findings` and `report`, the path of the JSON file. For `other-library`, install `libc++-dev` and `libc++abi-dev` in a step before it. Without them that setting is listed as not available. [rsOtherBuild-example](https://github.com/Revengesuzuki/rsOtherBuild-example) is a small project that uses it.
 
 ## What it can't see
 
@@ -236,6 +243,8 @@ Ten more projects put their programs into their source folder. Version 0.7.0 rep
 Before its release, version 0.8.0 was tried on 13 projects from GitHub, most of them with compiler flags of their own. It reported one difference, a settings object with members nobody had set. A planted mistake was reported by every test that could show it. Three more projects could not be checked for reasons that lay in the tool, and can be now.
 
 The search for the source file was tried in 11 projects from GitHub with 41 mistakes planted at random places. 40 were reported, by 78 tests in all, and the right file was named each time, or a file that includes the right header. Those mistakes stop the program at once. Later, 47 that only make a function return a wrong value were tried in 14 projects, all on ARM. All were reported, by 139 tests. The right file was named for 138 of them, and none for one test, which was made of 43 files that use the same wrong header.
+
+`other-library` was tried in 9 projects with 24 planted mistakes that depend on the library. 21 were reported. The other three were in tests that did not build with Clang, and were listed as not compared. 9 mistakes that depend on the compiler were not blamed on the library. 12 projects without a planted mistake had no difference.
 
 [PLAN.md](PLAN.md) has the details of these trials and the measurements behind the choices made here.
 
