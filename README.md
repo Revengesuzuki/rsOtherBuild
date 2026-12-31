@@ -56,8 +56,8 @@ It was tested with GCC 13, Clang 18.1, LLD 18 and CMake 3.28 and 3.31 on Ubuntu 
 Each [release](https://github.com/Revengesuzuki/rsOtherBuild/releases) has an archive for x86-64 and one for ARM. The program inside is a single file with no libraries to install:
 
 ```sh
-tar xzf rsotherbuild-1.0.0-linux-x86_64.tar.gz
-./rsotherbuild-1.0.0-linux-x86_64/bin/rsotherbuild path/to/project
+tar xzf rsotherbuild-1.0.1-linux-x86_64.tar.gz
+./rsotherbuild-1.0.1-linux-x86_64/bin/rsotherbuild path/to/project
 ```
 
 To build it yourself you need a C++20 compiler:
@@ -183,7 +183,7 @@ A file is only named if the test fails every time with this file alone changed, 
 
 | After "source file behind it" | Meaning |
 |---|---|
-| `src/parse.cpp` | this file, or a header that it includes. If several files use the same inline function, the linker keeps one copy, so the file that is named may only be the first user of the header |
+| `src/parse.cpp` | this file, or a header that it includes, or an inline function of a module that it imports. If several files use the same inline function, the linker keeps one copy, so the file that is named may only be the first user of the header |
 | `src/a.cpp + src/b.cpp` | the test fails only if both are changed |
 | `src/a.cpp, src/b.cpp` | each of them is enough, so there may be two mistakes, or one in a header |
 | `src/a.cpp in mylib` | the project compiles this file more than once, and it is the one in the target `mylib` |
@@ -203,7 +203,7 @@ The search links and runs the test again about ten to twenty times for each find
 runs-on: ubuntu-24.04  # or ubuntu-24.04-arm
 steps:
   - uses: actions/checkout@v5
-  - uses: Revengesuzuki/rsOtherBuild@v1.0.0
+  - uses: Revengesuzuki/rsOtherBuild@v1.0.1
     with:
       cmake-args: |
         -DMYLIB_TESTS=ON
@@ -235,7 +235,7 @@ Ten more projects put their programs into their source folder. Version 0.7.0 rep
 
 Before its release, version 0.8.0 was tried on 13 projects from GitHub, most of them with compiler flags of their own. It reported one difference, a settings object with members nobody had set. A planted mistake was reported by every test that could show it. Three more projects could not be checked for reasons that lay in the tool, and can be now.
 
-The search for the source file was tried in 11 projects from GitHub with 41 mistakes planted at random places. 40 were reported, by 78 tests in all, and the right file was named each time, or a file that includes the right header. These mistakes stop the program at once, so expect a "not found" now and then with subtler ones.
+The search for the source file was tried in 11 projects from GitHub with 41 mistakes planted at random places. 40 were reported, by 78 tests in all, and the right file was named each time, or a file that includes the right header. Those mistakes stop the program at once. Later, 47 that only make a function return a wrong value were tried in 14 projects, all on ARM. All were reported, by 139 tests. The right file was named for 138 of them, and none for one test, which was made of 43 files that use the same wrong header.
 
 [PLAN.md](PLAN.md) has the details of these trials and the measurements behind the choices made here.
 

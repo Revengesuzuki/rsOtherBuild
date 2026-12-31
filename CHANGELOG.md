@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.1
+
+Fixes in the search for the source file, for findings of `stack-pattern` where more than one file makes the test fail. The report said "not found" there although there was an answer.
+
+- With C++20 modules, a cross-check changed the compiled interface of a module and the build stopped.
+- With Clang and precompiled headers, or with GCC and modules, a file could not be compiled for the cross-check.
+- If a test fails for more than five separate reasons, the message now says that a header is a likely cause.
+
 ## 1.0.0
 
 The report now names the source file behind a finding. Before, it ended with the name of the test, and finding the place in the code was up to you.

@@ -633,6 +633,33 @@ The number of rounds in a row that found nothing is still zero, so the code of 1
 
 The test suite passed as an ordinary user with Ninja, with Make, and with the address and undefined behaviour checkers. Not tried: the search on file systems other than ext4 and tmpfs, on a build of more than a few hundred files, and with C++20 modules.
 
+The eighth round was also on 31 December 2026, for the search of version 1.0.0. It was done on an ARM machine. It found two mistakes, so it does not count. Both concern findings of `stack-pattern` where more than one file makes the test fail, and where a file is compiled once more with zeros. The report then said that nothing was found.
+
+- With C++20 modules, that compilation wrote the interface of the module again. The build then compiled everything that uses the module, and stopped.
+- Clang refused precompiled headers and modules made without the flag for the zeros, and GCC refused one of its own options for modules.
+
+Each has a test that failed before the change. The fixes are in version 1.0.1.
+
+Mistakes that don't stop the program were planted too. A `return` was drawn at random from the source files of 14 projects from GitHub, and under one setting it gives back a wrong number or the opposite answer. A mistake was used if some test noticed it.
+
+| | Number |
+|---|---|
+| Planted mistakes | 49 |
+| of these, in code that the build can show | 47 |
+| of these, reported as a finding | 47 |
+| Findings with a search | 139 |
+| the right file was named, or a file that includes the right header | 138 |
+| a wrong file was named | 0 |
+| no file was found | 1 |
+
+- The one without a file is a mistake in a header that 43 files of the test include. The tool stops after five separate causes. The message now says that a header can be the reason.
+- One of the two mistakes left out was in code that is not used. The other changed a file whose arithmetic was already as the setting makes it, so its tests failed in the normal build.
+- The largest project has about 1400 compile commands and 289 tests. Two mistakes were tried there. A run with one setting took 11 and 33 minutes on two processors, and named the right file.
+
+The comparison of files before and after a run was repeated with projects from GitHub: 11 of them without a planted mistake, and 4 with one, so that the search ran. Every run used one of the option sets of the seventh round, with Ninja or with Make. Nothing changed in the project, next to it, in the home folder or in `/tmp`, apart from the cache of ccache. None of the 11 had a finding of its own.
+
+The test suite passed as an ordinary user with Ninja, with Make, and with the address and undefined behaviour checkers. Not tried: modules on x86-64 outside of the test suite, header units, and `import std`.
+
 ## Schedule
 
 Changed on 31 December 2026. The versions 1.0.0, 2.0.0 and 3.0.0 come one after the other, and each has one large new feature that a user notices. Fixes, checks and documentation go into versions with a small number.
@@ -641,6 +668,7 @@ Changed on 31 December 2026. The versions 1.0.0, 2.0.0 and 3.0.0 come one after 
 |---|---|
 | 0.9.0 | the fixes of the sixth round |
 | 1.0.0 | name the source files behind a finding, see below. Released on 31 December 2026 |
+| 1.0.1 | the fixes of the eighth round |
 | 2.0.0 | a new setting, `other-library`, see below. Not started |
 | 3.0.0 | the tests on a real other machine, see below. Not started |
 
