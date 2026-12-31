@@ -1,10 +1,13 @@
 #include "check.h"
 
 #include <fcntl.h>
+#include <poll.h>
 #include <sys/file.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <chrono>
 #include <cstdlib>
@@ -30,6 +33,8 @@ constexpr const char* marker = ".rsotherbuild";
 constexpr const char* set_aside = "normal-set-aside";
 constexpr const char* changed_aside = "changed-set-aside";
 constexpr const char* library_control = "other-library-control";
+constexpr const char* machine_control = "other-machine-control";
+constexpr const char* in_emulator = ".rsotherbuild-program";  // behind the name of a program that a script stands in for
 
 // Fresh memory from the kernel is zero, so any other value comes from the C library.
 constexpr const char* heap_probe = R"(#include <stdlib.h>
@@ -126,6 +131,21 @@ std::string file_in_error(const std::string& error, const fs::path& source) {
     return relative.empty() || *relative.begin() == ".." ? file.string() : relative.string();
 }
 
+// The kind of machine that this one is not, as the names of its tools have it.
+struct Machine {
+    std::string cpu, triplet, loader, emulator;
+};
+const Machine& machine(bool other) {
+    static const Machine x86 = {"x86_64", "x86_64-linux-gnu", "ld-linux-x86-64.so.2", "qemu-x86_64"}, arm = {"aarch64", "aarch64-linux-gnu", "ld-linux-aarch64.so.1", "qemu-aarch64"};
+    return (this_arch == Arch::x86_64) == other ? arm : x86;
+}
+
+// Distributions name the static program with an ending of its own.
+std::string find_emulator(const std::string& name) {
+    const std::string p = find_program(name);
+    return p.empty() ? find_program(name + "-static") : p;
+}
+
 std::string start_of(const fs::path& file) {
     char head[8] = {};
     std::ifstream(file, std::ios::binary).read(head, sizeof head);
@@ -207,6 +227,12 @@ public:
             SettingResult x = s.id == SettingId::other_library && !clang_ ? library_against_clang(s, r.baseline) : one(s, r.baseline);
             x.seconds = now() - t;
             r.settings.push_back(std::move(x));
+        }
+        for (SettingResult& x : r.settings) {
+            if (x.setting.id != SettingId::other_machine) continue;
+            for (Finding& f : x.findings)
+                for (const SettingResult& s : r.settings)
+                    if (&s != &x && std::any_of(s.findings.begin(), s.findings.end(), [&](const Finding& g) { return g.test == f.test; })) f.also.push_back(s.setting.name);
         }
         if (!o_.keep && r.findings() == 0) drop(base_);
         return r;
@@ -564,9 +590,12 @@ private:
     // True for a file of data that a build step made differently. Programs, libraries and CMake's own
     // files always differ, and so does the name of the build folder.
     bool other_content(const fs::path& file, const fs::path& normal, const fs::path& changed) const {
-        static const std::set<std::string> cmake = {"CMakeCache.txt", "DartConfiguration.tcl", "Makefile", "build.ninja", "cmake_install.cmake", "compile_commands.json"};
+        static const std::set<std::string> cmake = {"CMakeCache.txt", "CTestTestfile.cmake", "DartConfiguration.tcl", "Makefile", "build.ninja", "cmake_install.cmake", "compile_commands.json"};
         std::string name = file.filename().string();
         if (cmake.count(name) > 0 || name.rfind(".ninja_", 0) == 0) return false;
+        // from gtest_discover_tests() and the like, and they name the emulator
+        for (const std::string end : {"_tests.cmake", "_include.cmake"})
+            if (name.size() > end.size() && name.compare(name.size() - end.size(), end.size(), end) == 0) return false;
         for (const auto& part : file)
             if (part == "CMakeFiles" || part == "Testing") return false;
         if (!fs::is_regular_file(fs::symlink_status(normal / file)) || !fs::is_regular_file(fs::symlink_status(changed / file))) return false;
@@ -658,6 +687,7 @@ private:
                 x.note = trim(split_lines(capture({cxx, "--version"}) + "\n").front()) + ", compared with a build by the same compiler with libstdc++";
                 return false;
             }
+            case SettingId::other_machine: return no_other_machine(x, t);
             case SettingId::reverse_init: {
                 std::string lld = find_versioned("ld.lld");
                 if (lld.empty()) return gave_up(x, Status::not_available, "ld.lld is not installed");
@@ -675,6 +705,171 @@ private:
             }
         }
         return false;
+    }
+
+    // Looks for a cross compiler and QEMU, tries both, and sets up `t` for them. Returns true if that doesn't work.
+    bool no_other_machine(SettingResult& x, Tree& t) {
+        const Machine &here = machine(false), &there = machine(true);
+        const std::string packages = ". On Ubuntu it is in the packages " + std::string(this_arch == Arch::x86_64 ? "g++-aarch64-linux-gnu" : "g++-x86-64-linux-gnu") + " and qemu-user-static";
+        std::string cxx = cxx_, target;
+        if (clang_) {
+            target = "--target=" + there.triplet;
+        } else {
+            // the same version if there is one, so that a difference between versions isn't blamed on the machine
+            const std::string version = trim(capture({cxx_, "-dumpversion"}));
+            cxx = find_program(there.triplet + "-g++-" + version.substr(0, version.find('.')));
+            if (cxx.empty()) cxx = find_program(there.triplet + "-g++");
+            if (cxx.empty()) return gave_up(x, Status::not_available, there.triplet + "-g++ was not found" + packages);
+        }
+        const std::string cc = clang_ ? cc_ : c_compiler_for(cxx);
+        if (cc.empty()) return gave_up(x, Status::not_available, "no C compiler found to go with " + cxx + packages);
+        const std::string emulator = find_emulator(there.emulator);
+        own_emulator_ = find_emulator(here.emulator);
+        if (emulator.empty() || own_emulator_.empty()) return gave_up(x, Status::not_available, (emulator.empty() ? there : here).emulator + " was not found" + packages);
+
+        // the folder that holds the C library for the other machine, as its programs expect it in "/"
+        auto ask = [&](const std::string& what) {
+            return trim(capture(clang_ ? std::vector<std::string>{cxx, target, what} : std::vector<std::string>{cxx, what}));
+        };
+        std::error_code ec;
+        const fs::path loader = fs::canonical(ask("-print-file-name=" + there.loader), ec);
+        std::string root = ec ? "/" : loader.parent_path().parent_path().string();
+        if (root == "/usr") root = "/";
+        const std::pair<std::string, std::string> for_programs = {"QEMU_LD_PREFIX", root};
+
+        const fs::path source = work_ / "machine-probe.cpp", program = work_ / "machine-probe", said = work_ / "machine-probe.txt";
+        std::ofstream(source) << library_probe;
+        auto works = [&](const std::string& compiler, const std::string& flag, const std::string& qemu, const std::string& prefix) {
+            std::vector<std::string> build = {compiler, source.string(), "-o", program.string()}, start = {program.string()};
+            if (!flag.empty()) build.push_back(flag);
+            if (!qemu.empty()) start.insert(start.begin(), qemu);
+            if (!compiler.empty() && !rsob::run({build, {}, {}, {}, 60}).ok()) return false;
+            fs::remove(said, ec);
+            // Anything else it says would be taken for output of a test
+            return rsob::run({start, {{"QEMU_LD_PREFIX", prefix}}, {}, said, 60}).ok() && read_file(said) == "1";
+        };
+        const bool there_works = works(cxx, target, emulator, root);
+        const std::string complaint = printable(trim(split_lines(read_file(said) + "\n").front()).substr(0, 200));
+        starts_others_ = there_works && works("", "", "", root);
+        const bool here_works = there_works && works(cxx_, "", own_emulator_, "/");
+        for (const auto& p : {source, program, said}) fs::remove(p, ec);
+        if (!there_works || !here_works)
+            return gave_up(x, Status::not_available, "a small program for " + (there_works ? here : there).cpu + " does not build with " + (there_works ? cxx_ : cxx) + " or does not run in QEMU" + (complaint.empty() || there_works ? "" : " without a complaint: " + complaint) + packages);
+
+        t.cxx = cxx;
+        t.cc = cc;
+        x.setting.env = {for_programs};
+        t.build_env.push_back(for_programs);
+        // or pkg-config would name libraries of this machine
+        t.build_env.push_back({"PKG_CONFIG_LIBDIR", "/usr/lib/" + there.triplet + "/pkgconfig:" + (fs::path(root) / "lib/pkgconfig").string() + ":/usr/share/pkgconfig"});
+        machine_args_ = {"-DCMAKE_SYSTEM_NAME=Linux", "-DCMAKE_SYSTEM_PROCESSOR=" + there.cpu, "-DCMAKE_CROSSCOMPILING_EMULATOR=" + emulator, "-DCMAKE_FIND_ROOT_PATH_MODE_PROGRAM=NEVER"};
+        if (clang_)
+            for (const char* language : {"C", "CXX", "ASM"}) machine_args_.push_back(std::string("-DCMAKE_") + language + "_COMPILER_TARGET=" + there.triplet);
+        if (root != "/") {
+            machine_args_.push_back("-DCMAKE_FIND_ROOT_PATH=" + root);
+            // Debian and Ubuntu keep the libraries of each machine in a folder of its own, and there CMake looks into the right one.
+            // Elsewhere it would find those of this machine.
+            if (!fs::is_directory("/usr/lib/" + here.triplet))
+                for (const char* kind : {"LIBRARY", "INCLUDE", "PACKAGE"}) machine_args_.push_back(std::string("-DCMAKE_FIND_ROOT_PATH_MODE_") + kind + "=ONLY");
+        }
+        x.compiler = cxx + (clang_ ? " " + target : "");
+        x.note = trim(split_lines(capture({cxx, "--version"}) + "\n").front()) + " for " + there.cpu + ", tests run in " + trim(split_lines(capture({emulator, "--version"}) + "\n").front());
+        return false;
+    }
+
+    // A script takes the place of the program, so that it runs in the emulator whoever starts it. A program with a
+    // version is a link to the real one. Nothing outside of the build is touched.
+    void put_in_emulator(const Tree& t, const fs::path& program) const {
+        std::error_code ec;
+        const fs::path real = fs::canonical(program, ec), root = fs::canonical(t.root);
+        if (ec || std::mismatch(root.begin(), root.end(), real.begin(), real.end()).first != root.end() || !fs::is_regular_file(real)) return;
+        // some tests name a library as an argument, and that has to stay
+        const std::string head = start_of(real);
+        if (head.compare(0, 4, "\x7f" "ELF") != 0 || real.extension() == in_emulator || (fs::status(real).permissions() & fs::perms::owner_exec) == fs::perms::none || real.filename().string().find(".so") != std::string::npos) return;
+        const fs::path moved = real.string() + in_emulator;
+        fs::rename(real, moved);
+        std::ofstream(real) << "#!/bin/sh\nexec " << shell_quote(own_emulator_) << " -L / -0 \"$0\" " << shell_quote(moved.string()) << " \"$@\"\n";
+        fs::permissions(real, fs::status(moved).permissions());
+    }
+
+    // The normal build once more, set up as if it were for another machine, with its programs in the emulator for
+    // this one. What fails there too fails because of the emulator, or because the project does something else when
+    // it is not built for the machine at hand.
+    const Tree& build_machine_control() {
+        if (machine_control_) return *machine_control_;
+        Tree t = base_;
+        place(t, machine_control);
+        make_room(t);
+        // env stands in for the emulator as long as the build runs
+        add_before(t.cmake_args, {"-DCMAKE_SYSTEM_NAME=Linux", "-DCMAKE_SYSTEM_PROCESSOR=" + machine(false).cpu, "-DCMAKE_CROSSCOMPILING_EMULATOR=" + find_program("env")});
+        say_("other-machine: a build for this machine, to try the emulator with");
+        if (configure(t)) {
+            t.build();
+            for (const auto& [id, target] : targets_)
+                if (target.type == "EXECUTABLE")
+                    for (const auto& file : target.files) put_in_emulator(t, t.dir / file);
+        }
+        machine_control_ = t;
+        return *machine_control_;
+    }
+
+    // True if the test starts another program. Then it needs the system's help to have that run in the emulator.
+    bool starts_another(const Tree& t, const Tree::Env& env, const std::string& test, double limit) const {
+        const fs::path pipe = t.logs / "machine-calls";
+        std::error_code ec;
+        fs::remove(pipe, ec);
+        if (mkfifo(pipe.c_str(), 0600) != 0) return true;
+        const int fd = open(pipe.c_str(), O_RDWR | O_NONBLOCK | O_CLOEXEC);
+        if (fd < 0) return true;
+        // QEMU lists every system call. That can be a lot, so it is read right away and not kept.
+        std::atomic<bool> done = false;
+        bool any = false, starts = false;
+        std::thread reader([&] {
+            std::string end;
+            char part[65536];
+            for (;;) {
+                const bool last = done;
+                const ssize_t n = read(fd, part, sizeof part);
+                if (n > 0) {
+                    any = true;
+                    end.append(part, static_cast<size_t>(n));
+                    starts = starts || end.find(" execve") != end.npos;
+                    end.erase(0, end.size() - std::min<size_t>(end.size(), 8));
+                } else if (last) {
+                    return;
+                } else {
+                    pollfd ready = {fd, POLLIN, 0};
+                    poll(&ready, 1, 50);
+                }
+            }
+        });
+        auto listed = env;
+        listed.push_back({"QEMU_STRACE", "1"});
+        listed.push_back({"QEMU_LOG_FILENAME", pipe.string()});
+        t.run_tests(listed, limit, 1, test);
+        done = true;
+        reader.join();
+        close(fd);
+        fs::remove(pipe, ec);
+        // with no list at all, the test is a script or a program of this machine
+        return !any || starts;
+    }
+
+    // A test that differs on the other machine. Only counts if the emulator is not the reason.
+    void ask_the_emulator(Finding& f, const std::vector<TestResult>& changed, double limit) {
+        const bool slow = f.kind == Kind::too_slow;
+        if (!is_finding(f.kind) && !slow) return;
+        const Tree& control = build_machine_control();
+        // a program that no target makes
+        for (const auto& word : control.words_of(f.test))
+            if (fs::path(word).is_absolute()) put_in_emulator(control, word);
+        const auto got = repeat(control, {}, f.test, limit);
+        for (const auto& r : got) {
+            f.emulator_passed += r.outcome == Outcome::passed;
+            f.emulator_seconds = std::max(f.emulator_seconds, r.seconds);
+        }
+        if (f.emulator_passed != static_cast<int>(got.size())) f.kind = Kind::beyond_emulator;
+        else f.kind = judge(got, changed);  // it was slow there as well
     }
 
     // Fills in the reason and returns true if the setting changed nothing.
@@ -695,7 +890,7 @@ private:
         std::vector<SettingResult> group;
         std::vector<std::string> names, flags;
         for (const Setting& s : all_settings()) {
-            if (!wanted(s) || !s.rebuild || s.id == SettingId::other_compiler || s.id == SettingId::other_library) continue;
+            if (!wanted(s) || !s.rebuild || s.id == SettingId::other_compiler || s.id == SettingId::other_library || s.id == SettingId::other_machine) continue;
             // without asserts the tests would no longer notice what the other settings do
             if (s.id == SettingId::no_asserts) continue;
             SettingResult x;
@@ -774,6 +969,7 @@ private:
             add_before(t.cxxflags, s.flags);
             add_before(t.cxxflags, s.cxxflags);
             add(t.ldflags, x.setting.ldflags);
+            if (s.id == SettingId::other_machine) add_before(t.cmake_args, machine_args_);
             bool ok = configure(t);
             bool from_commands = s.id != SettingId::reverse_init;
             auto measure = [&] { return measure_reach(s, normal_db_, commands_of(t), t.cc, t.cxx, ask_compiler_to_fuse); };
@@ -824,8 +1020,10 @@ private:
             if (nothing_changed(x)) return x;
         }
 
+        // an emulator is many times slower than the machine
+        const double limit = s.id == SettingId::other_machine ? limit_for(base.slowest * 3, o_.test_timeout * 5) : limit_;
         const auto made = s.id == SettingId::other_compiler ? t.made() : std::set<fs::path>();
-        auto results = t.run_tests(x.setting.env, limit_, o_.test_jobs);
+        auto results = t.run_tests(x.setting.env, limit, o_.test_jobs);
         keep_for_library(x, t, results, made);
         std::vector<std::string> unchecked;
         auto diff = differences(base, results.value_or(std::vector<TestResult>()), unchecked);
@@ -847,7 +1045,7 @@ private:
                 continue;
             }
             const auto& a = normal_repeat(d.name);
-            auto b = repeat(t, x.setting.env, d.name, limit_);
+            auto b = repeat(t, x.setting.env, d.name, limit);
             failures[d.name] = b;
             Finding f;
             f.test = d.name;
@@ -859,11 +1057,13 @@ private:
                 f.changed_failed += r.outcome == Outcome::failed || r.outcome == Outcome::timed_out;
                 f.changed_seconds = std::max(f.changed_seconds, r.seconds);
             }
+            if (s.id == SettingId::other_machine) ask_the_emulator(f, b, limit);
+            if (s.id == SettingId::other_machine && is_finding(f.kind) && checks_types(t, d.name)) f.kind = Kind::with_sanitizer;
             f.output = tail(b.back().outcome == Outcome::passed ? d.output : b.back().output, 30);
             f.reason = printable(b.back().reason);
             if (!x.setting.env.empty()) f.command.push_back("env");
             for (const auto& [k, v] : x.setting.env) f.command.push_back(k + "=" + v);
-            add(f.command, t.test_command(limit_, 1, d.name));
+            add(f.command, t.test_command(limit, 1, d.name));
             f.command.push_back("--output-on-failure");
             (!is_finding(f.kind) ? x.doubtful : x.incomplete_build ? with_gaps : x.findings).push_back(std::move(f));
         }
@@ -878,6 +1078,13 @@ private:
                 (f.passes_with_gaps ? x.findings : x.doubtful).push_back(std::move(f));
             }
         }
+        if (s.id == SettingId::other_machine && !starts_others_)
+            std::erase_if(x.findings, [&](Finding& f) {
+                if (!starts_another(t, x.setting.env, f.test, limit)) return false;
+                f.kind = Kind::not_emulated;
+                x.doubtful.push_back(std::move(f));
+                return true;
+            });
         // The mistake can sit in the normal build: a test that always fails there and always passes here.
         for (const auto& name : newly_passing(base, results.value_or(std::vector<TestResult>()))) {
             if (static_cast<int>(x.passes_only_here.size()) >= o_.max_repeat_tests) {
@@ -886,7 +1093,7 @@ private:
             }
             auto passed = [](const TestResult& r) { return r.outcome == Outcome::passed; };
             const auto& a = normal_repeat(name);
-            auto b = repeat(t, x.setting.env, name, limit_);
+            auto b = repeat(t, x.setting.env, name, limit);
             if (std::none_of(a.begin(), a.end(), passed) && std::all_of(b.begin(), b.end(), passed)) x.passes_only_here.push_back(name);
         }
         find_files(x, t, failures);
@@ -898,8 +1105,8 @@ private:
     // Names the source files behind each finding, by linking object files of `t` into a copy of the normal build.
     void find_files(SettingResult& x, const Tree& t, const std::map<std::string, std::vector<TestResult>>& failures) {
         if (!x.setting.rebuild || x.setting.id == SettingId::reverse_init || o_.search_time <= 0) return;
-        if (x.setting.id == SettingId::other_library) {
-            for (Finding& f : x.findings) f.behind.why_not = "object files made for two standard libraries can't be linked together";
+        if (x.setting.id == SettingId::other_library || x.setting.id == SettingId::other_machine) {
+            for (Finding& f : x.findings) f.behind.why_not = "object files made for two " + std::string(x.setting.id == SettingId::other_library ? "standard libraries" : "kinds of machine") + " can't be linked together";
             return;
         }
         std::vector<Finding*> open;
@@ -1245,6 +1452,8 @@ private:
 
     // Build trees are kept only where there is something to look at.
     void finish(const SettingResult& x, const Tree& t) {
+        if (machine_control_ && !o_.keep) drop(*machine_control_);
+        machine_control_.reset();
         if (o_.keep || !x.setting.rebuild || !x.findings.empty()) return;
         if (reference_ && reference_->tree.root == t.root) reference_->can_go = true;
         else drop(t);
@@ -1372,10 +1581,9 @@ private:
         return out;
     }
 
-    // True if a program of the test, or something that is built for it, loads libstdc++ next to libc++. Then a
-    // finished library was made for the other one, and the two may take each other's objects for their own.
-    // If the test names no program of the project, all of them are looked at.
-    bool loads_both(const Tree& t, const std::string& test) const {
+    // True if one of the programs of the test, or of the libraries that are built for them, is as asked. If the test
+    // names no program of the project, all of them are looked at.
+    bool any_program(const Tree& t, const std::string& test, const std::function<bool(const fs::path&)>& is) const {
         std::set<std::string> seen;
         const auto programs = programs_of(t, test);
         std::vector<std::string> open(programs.begin(), programs.end());
@@ -1388,12 +1596,26 @@ private:
             if (it == targets_.end() || !seen.insert(id).second) continue;
             add(open, it->second.needs);
             if (it->second.type != "EXECUTABLE" && it->second.type != "SHARED_LIBRARY" && it->second.type != "MODULE_LIBRARY") continue;
-            for (const auto& file : it->second.files) {
-                const std::string loaded = capture({"ldd", (t.dir / file).string()});
-                if (loaded.find("libstdc++.so") != loaded.npos && loaded.find("libc++.so") != loaded.npos) return true;
-            }
+            for (const auto& file : it->second.files)
+                if (is(t.dir / file)) return true;
         }
         return false;
+    }
+
+    // Loads libstdc++ next to libc++. Then a finished library was made for the other one, and the two may take each
+    // other's objects for their own.
+    bool loads_both(const Tree& t, const std::string& test) const {
+        return any_program(t, test, [](const fs::path& file) {
+            const std::string loaded = capture({"ldd", file.string()});
+            return loaded.find("libstdc++.so") != loaded.npos && loaded.find("libc++.so") != loaded.npos;
+        });
+    }
+
+    // Has the checks of -fsanitize=vptr, which is a part of -fsanitize=undefined. They call the C++ library, and
+    // that calls the program back if it is linked without -Bsymbolic-functions, as Ubuntu does for cross compilers
+    // only. This never ends.
+    bool checks_types(const Tree& t, const std::string& test) const {
+        return any_program(t, test, [](const fs::path& file) { return read_file(file).find("__ubsan_handle_dynamic_type_cache_miss") != std::string::npos; });
     }
 
     const Options& o_;
@@ -1416,6 +1638,10 @@ private:
     std::vector<CompileCommand> normal_db_;
     std::map<std::string, std::vector<TestResult>> repeats_;
     std::optional<Reference> reference_;  // for other-library, if GCC makes the normal build
+    std::string own_emulator_;              // for programs of this machine
+    std::vector<std::string> machine_args_;  // for CMake, to build for the other machine
+    bool starts_others_ = false;            // the system runs programs of the other machine when they are started
+    std::optional<Tree> machine_control_;
     std::map<std::string, SettingResult> cleared_;  // settled by together()
     double limit_ = 120;
 };

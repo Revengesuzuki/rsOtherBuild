@@ -39,6 +39,9 @@ const char* kind_name(Kind k) {
         case Kind::no_build: return "does not build";
         case Kind::killed: return "killed";
         case Kind::not_started: return "not started";
+        case Kind::beyond_emulator: return "beyond the emulator";
+        case Kind::with_sanitizer: return "built with a sanitizer";
+        case Kind::not_emulated: return "not emulated";
         case Kind::missing_parts: return "missing parts";
         case Kind::two_libraries: return "linked to both libraries";
     }
@@ -55,14 +58,14 @@ std::string result_line(const SettingResult& s) {
         case Status::not_built: return std::string(status_name(s)) + (s.error.empty() ? "" : ": " + s.error);
         default: return std::string(status_name(s)) + ": " + s.note;
     }
-    size_t fails = 0, hangs = 0, slow = 0, unsteady = 0, killed = 0, missing = 0, not_started = 0, both = 0;
+    size_t fails = 0, hangs = 0, slow = 0, unsteady = 0, killed = 0, missing = 0, not_started = 0, both = 0, beyond = 0, checked = 0, not_emulated = 0;
     bool no_build = false;
     for (const auto& f : s.findings) {
         if (f.kind == Kind::no_build) no_build = true;
         else (f.kind == Kind::hang ? hangs : fails)++;
     }
     if (no_build) p.push_back("does not build only here: " + s.error);
-    for (const auto& f : s.doubtful) (f.kind == Kind::too_slow ? slow : f.kind == Kind::killed ? killed : f.kind == Kind::missing_parts ? missing : f.kind == Kind::not_started ? not_started : f.kind == Kind::two_libraries ? both : unsteady)++;
+    for (const auto& f : s.doubtful) (f.kind == Kind::too_slow ? slow : f.kind == Kind::killed ? killed : f.kind == Kind::missing_parts ? missing : f.kind == Kind::not_started ? not_started : f.kind == Kind::two_libraries ? both : f.kind == Kind::beyond_emulator ? beyond : f.kind == Kind::with_sanitizer ? checked : f.kind == Kind::not_emulated ? not_emulated : unsteady)++;
     if (fails) p.push_back(count(fails, "test fails", "tests fail") + " only here");
     if (hangs) p.push_back(count(hangs, "test hangs", "tests hang") + " only here");
     // with none left, the lines below say what became of them
@@ -73,6 +76,9 @@ std::string result_line(const SettingResult& s) {
     if (not_started) p.push_back(count(not_started, "test", "tests") + " could not start, because a shared library was not found");
     if (missing) p.push_back(count(missing, "test fails", "tests fail") + " where parts of the build are missing");
     if (both) p.push_back(count(both, "test fails", "tests fail") + " whose program loads libstdc++ as well, over a finished library that was built with it");
+    if (beyond) p.push_back(count(beyond, "test does", "tests do") + " not pass in the emulator for this kind of machine either");
+    if (checked) p.push_back(count(checked, "test fails", "tests fail") + " whose program is built with -fsanitize=vptr, which goes wrong with the libraries of some cross compilers");
+    if (not_emulated) p.push_back(count(not_emulated, "test fails and starts", "tests fail and start") + " other programs, which this system can't run for another machine without an entry for QEMU in binfmt_misc");
     if (!s.not_repeated.empty()) p.push_back(std::to_string(s.not_repeated.size()) + " more failed and were not repeated");
     if (!s.passes_only_here.empty()) p.push_back(count(s.passes_only_here.size(), "test that fails normally passes", "tests that fail normally pass") + " here");
     if (!s.passes_not_repeated.empty()) p.push_back(std::to_string(s.passes_not_repeated.size()) + " more passed only here and were not repeated");
@@ -125,9 +131,11 @@ std::string finding_detail(const Finding& f, const SettingResult& s) {
     const std::string& setting = s.setting.name;
     if (f.kind == Kind::no_build) return "normal build: no error\n" + setting + ": an error";
     std::string n = std::to_string(f.repeats);
-    return (s.setting.id == SettingId::other_library ? "with libstdc++: passed " : "normal build: passed ") + std::to_string(f.normal_passed) + " of " + n + ", up to " + seconds(f.normal_seconds) + (f.passes_with_gaps ? ". It also passes without the files that are missing in the other build" : "") + "\n" + setting + ": " +
+    return (s.setting.id == SettingId::other_library ? "with libstdc++: passed " : "normal build: passed ") + std::to_string(f.normal_passed) + " of " + n + ", up to " + seconds(f.normal_seconds) + (f.passes_with_gaps ? ". It also passes without the files that are missing in the other build" : "") + "\n" +
+           (f.emulator_seconds > 0 || f.emulator_passed > 0 ? "under QEMU on this kind of machine: passed " + std::to_string(f.emulator_passed) + " of " + n + ", up to " + seconds(f.emulator_seconds) + "\n" : "") + setting + ": " +
            (f.kind == Kind::hang || f.kind == Kind::too_slow ? "stopped after " + seconds(f.changed_seconds) + ", " : "failed ") + std::to_string(f.changed_failed) + " of " + n +
-           (f.reason.empty() ? "" : " (" + f.reason + ")");
+           (f.reason.empty() ? "" : " (" + f.reason + ")") +
+           (f.also.empty() ? "" : "\nit fails with " + join(f.also, " and ") + " too, which may already be the whole reason");
 }
 
 // What the search for the source files came to. Empty if there was none.
@@ -189,7 +197,7 @@ std::string finding_json(const Finding& f) {
     std::vector<std::string> behind;
     for (const auto& g : f.behind.groups) behind.push_back(strings(g));
     return "{\"test\": " + json_quote(f.test) + ", \"kind\": " + json_quote(kind_name(f.kind)) + ", \"repeats\": " + std::to_string(f.repeats) + ", \"normal_passed\": " + std::to_string(f.normal_passed) +
-           ", \"changed_failed\": " + std::to_string(f.changed_failed) + ", " + t + ", \"passes_with_the_same_gaps\": " + (f.passes_with_gaps ? "true" : "false") + ", \"reason\": " + json_quote(f.reason) + ", \"source_files\": [" + join(behind, ", ") + "], \"source_files_note\": " + json_quote(f.behind.why_not) + ", \"files_searched\": " + std::to_string(f.behind.files) + ", \"output\": " + json_quote(f.output) + ", \"command\": " + strings(f.command) + "}";
+           ", \"changed_failed\": " + std::to_string(f.changed_failed) + ", " + t + ", \"emulator_passed\": " + std::to_string(f.emulator_passed) + ", \"also_with\": " + strings(f.also) + ", \"passes_with_the_same_gaps\": " + (f.passes_with_gaps ? "true" : "false") + ", \"reason\": " + json_quote(f.reason) + ", \"source_files\": [" + join(behind, ", ") + "], \"source_files_note\": " + json_quote(f.behind.why_not) + ", \"files_searched\": " + std::to_string(f.behind.files) + ", \"output\": " + json_quote(f.output) + ", \"command\": " + strings(f.command) + "}";
 }
 
 }  // namespace
@@ -211,7 +219,7 @@ std::string text_report(const Report& r) {
         for (const auto& f : s.findings) {
             out += "\n" + one_line(f.test) + " " + kind_name(f.kind) + " with " + s.setting.name + "\n" + indent(finding_detail(f, s), "  ");
             if (!f.output.empty()) out += std::string(f.kind == Kind::no_build ? "  the first error:\n" : "  end of its output:\n") + indent(f.output, "    ");
-            if (std::string b = behind_line(f.behind); !b.empty()) out += "  " + b + "\n";
+            if (std::string b = f.also.empty() ? behind_line(f.behind) : ""; !b.empty()) out += "  " + b + "\n";
             out += "  run it again: " + shell_join(f.command) + "\n";
         }
         if (!s.findings.empty()) {
@@ -237,7 +245,7 @@ std::string markdown_report(const Report& r) {
         for (const auto& f : s.findings) {
             out += "\n### " + plain(f.test) + " " + kind_name(f.kind) + " with `" + s.setting.name + "`\n\n";
             for (const auto& l : split_lines(finding_detail(f, s))) out += "- " + plain(l) + "\n";
-            if (std::string b = behind_line(f.behind); !b.empty()) out += "- " + plain(b) + "\n";
+            if (std::string b = f.also.empty() ? behind_line(f.behind) : ""; !b.empty()) out += "- " + plain(b) + "\n";
             out += "- what was changed: " + plain(change(s)) + "\n";
             if (!s.note.empty()) out += "- " + plain(s.note) + "\n";
             if (!f.output.empty()) out += "\n" + indent(f.output, "    ");

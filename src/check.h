@@ -45,6 +45,9 @@ struct Finding {
     // The setting's build has gaps, and the normal build passes the test with the same gaps.
     bool passes_with_gaps = false;
     Behind behind;
+    int emulator_passed = 0;  // other-machine: out of `repeats`, a build for this machine in the emulator
+    double emulator_seconds = 0;
+    std::vector<std::string> also;  // other-machine: settings that have the same test among their findings
 };
 
 enum class Status {

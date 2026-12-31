@@ -25,6 +25,9 @@ std::vector<CompileCommand> parse_compile_db(std::string_view json);
 using FuseProbe = std::function<std::optional<bool>(const std::string& compiler, const std::vector<std::string>& flags, bool c_language)>;
 std::optional<bool> ask_compiler_to_fuse(const std::string& compiler, const std::vector<std::string>& flags, bool c_language);
 
+// The flag that has Clang build for another machine, or nothing.
+std::string target_flag(const std::vector<std::string>& argv);
+
 // How far a setting got: a later flag wins, so the project can cancel ours.
 struct Reach {
     int files = 0;
@@ -40,10 +43,10 @@ Reach measure_reach(const Setting& setting, const std::vector<CompileCommand>& n
 // Programs and shared libraries in the build tree, and how many of them LLD linked.
 Reach measure_lld(const std::filesystem::path& build_dir, std::filesystem::file_time_type start);
 
-// Files built without a sanitizer that brings its own malloc.
 // True if GCC's -flto leaves every object file without ordinary machine code. LLD can't link those.
 bool only_gcc_lto(const std::vector<CompileCommand>& commands);
 
+// Files built without a sanitizer that brings its own malloc.
 Reach measure_heap(const std::vector<CompileCommand>& normal);
 
 }  // namespace rsob

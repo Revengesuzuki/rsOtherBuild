@@ -170,6 +170,10 @@ std::vector<CompileCommand> read_compile_db(const fs::path& build_dir) {
     return text.empty() ? std::vector<CompileCommand>() : parse_compile_db(text);
 }
 
+std::string target_flag(const std::vector<std::string>& argv) {
+    return last_flag(argv, [](const std::string& a) { return starts(a, "--target="); });
+}
+
 Reach measure_reach(const Setting& setting, const std::vector<CompileCommand>& normal, const std::vector<CompileCommand>& changed,
                     const std::string& wanted_c, const std::string& wanted_cxx, const FuseProbe& probe) {
     std::map<std::pair<std::string, std::string>, const CompileCommand*> before;
@@ -178,8 +182,13 @@ Reach measure_reach(const Setting& setting, const std::vector<CompileCommand>& n
     for (const auto& c : changed) {
         if (setting.id == SettingId::other_library && is_c(c.file)) continue;
         ++r.files;
-        if (setting.id == SettingId::other_compiler) {
+        if (setting.id == SettingId::other_compiler || setting.id == SettingId::other_machine) {
+            // for another machine, Clang stays the same and only gets a flag
             std::string used = compiler_of(c.argv);
+            if (setting.id == SettingId::other_machine && !target_flag(c.argv).empty()) {
+                ++r.applied;
+                continue;
+            }
             auto it = before.find({c.file, c.output});
             if (it != before.end() && compiler_of(it->second->argv) == used && (used == wanted_c || used == wanted_cxx)) ++r.already;
             else if (used == wanted_c || used == wanted_cxx) ++r.applied;

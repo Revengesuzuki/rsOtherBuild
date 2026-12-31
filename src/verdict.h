@@ -15,6 +15,9 @@ enum class Kind {
     killed,    // ended by SIGKILL, which is what the system does when memory runs out
     not_started,    // the system did not find a shared library, so the program never ran
     two_libraries,  // fails, but its program loads libstdc++ besides libc++
+    beyond_emulator,  // fails, but so it does in the emulator for this kind of machine
+    with_sanitizer,   // fails, and its program has checks that go wrong with the libraries of some cross compilers
+    not_emulated,     // starts programs of the other machine, and the system can't run those
     missing_parts,  // fails, but the build with the setting is not complete
 };
 

@@ -20,6 +20,7 @@ std::vector<Setting> make(Arch arch) {
         {SettingId::other_library, "other-library", "the C++ standard library libc++ in place of libstdc++, with Clang", {}, {}, {}, true, {}, {"-stdlib=libc++"}},
         {SettingId::reverse_init, "reverse-init", "globals in different files are set up in the opposite order", {}, {"-fuse-ld=lld", "-Wl,--shuffle-sections=.init_array*=-1"}, {}, true, {}},
         {SettingId::no_asserts, "no-asserts", "assert() is compiled out, as in a CMake release build", {"-DNDEBUG"}, {}, {}, true, {}},
+        {SettingId::other_machine, "other-machine", std::string("built for ") + (arm ? "x86-64" : "64-bit ARM") + " with a cross compiler, tests run in QEMU", {}, {}, {}, true, {}},
     };
 }
 
