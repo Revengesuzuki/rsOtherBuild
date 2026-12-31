@@ -87,6 +87,8 @@ Tests have to be registered with CTest. If a project calls `enable_testing()` on
 
 Builds go to `rsotherbuild-work` in the current folder. Trees with nothing to look at are deleted at the end. Until then each one needs as much space as a normal build. `--drop-objects` deletes the object files after each build, before the tests run. On 11 projects the most space in use at once fell to between 42% and 99%, with 72% in the middle. A test that starts a build of its own then has to compile everything again.
 
+Checking a project runs its CMake files and its tests several times, with your rights. So only check projects that you would build yourself. The work folder has to be new, empty or from an earlier run, and must not contain the project.
+
 The tool does not write to your source folder, though your own CMake files and tests might. Some projects put their programs there, in a folder such as `bin`. Every build would then overwrite the programs of the last one, so each build gets its own copy of the source folder, without build folders that lie in it. The same is tried when no test passes at first: some tests look for their files in `..` and only pass if the build folder lies in the source folder. The builds are then done inside the copies.
 
 `rsotherbuild --help` lists the other options, among them `--only`, `--skip`, `--json` and `--test-timeout`.

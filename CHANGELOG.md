@@ -7,6 +7,10 @@
 - When a test is repeated alone, the tests that it names under `DEPENDS` run along. Before, a test that uses up what another one makes was called unsteady.
 - A project in which no test passes at first is tried again with each build inside its own copy of the source. Before, tests that look for their files in `..` could not be checked at all.
 - If Ninja refuses a project, for example because one input is missing, the project is built with Make. Ninja builds nothing in that case.
+- The tool refuses to run if the project lies inside the work folder. Before, checking a copy that an earlier run had kept could delete that copy.
+- It also refuses if there is a link in the work folder. Before, such a link could make it delete or overwrite files somewhere else.
+- `.` and other relative entries in `PATH` are ignored, so a file in the current folder can't run in place of `cmake` or a compiler.
+- Folders that a test has made read-only are deleted too. Before, they stayed and mixed with the next run. The same happened to every folder if `--work` ended in a slash.
 - The report no longer says "no difference in 0 tests", and it gives the reason if Ninja or Make stops over the build plan.
 - PLAN.md has two new trials, one on projects that put their programs into the source folder and one on projects with compiler flags of their own.
 

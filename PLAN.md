@@ -515,6 +515,17 @@ The projects that were left out showed more than the ones that were checked. Eac
 
 These results are not blind. The whole test suite was also run without Ninja. One test expected a file that Make deletes after a failed step, and it now allows for that.
 
+## The two changes the last trial could not test
+
+The trial above found no project for the two changes of version 0.8.0 that it was meant for. This one looks for such projects on purpose. The rule was written on 31 December 2026, before any of them was built.
+
+- **type and flags:** GitHub's code search for a top `CMakeLists.txt` with `add_test` or `enable_testing` that sets `CMAKE_BUILD_TYPE` and `CMAKE_CXX_FLAGS` to fixed values. 94 projects. One counts if a test build type and a test flag given on the command line reach none of its compile commands.
+- **used up:** the same for `set_tests_properties` with `DEPENDS` and a test that removes or renames files. 57 projects. One counts if a test passes in the whole suite of a plain build, and fails when CTest repeats it alone in the same build.
+
+Projects of the list above, Ubuntu packages and projects that put their programs into the source folder are out, as before. The order is again that of the SHA-256 of `rsOtherBuild 0.8.0 ` and the name. The SHA-256 of the lists are `76379b2b81b01d5e9530256dfcc66bc7d8bfe21884e29b24cdae26b526f0d314` and `c41dd5c22df8393d8894bac1cc310e586d6a3643fef24ef072df19c4546531c9`. Each is worked through until three projects have been checked, or to the end. Everything is measured as in the last trial.
+
+Prediction: every setting reaches the projects of the first list, and the planted mistake is found in every test that starts a program. In the second list no test is called unsteady because it was repeated alone.
+
 ## ARM
 
 Compilers were asked, not only their manuals. On 64-bit ARM Linux with GCC 13 and Clang 18:
@@ -562,6 +573,9 @@ Two of the six settings of version 0.2.0 have no known way there and there is no
 
 | Until | Work |
 |---|---|
-| 10 January | command line tool and GitHub Action working on Linux (done on 26 December) |
-| 20 January | improvements, a short macOS trial (trial done on 26 December) |
-| 21 to 23 January | checks and bug fixes only, then the final release |
+| 1 January | improvements and whatever is still open (command line tool, GitHub Action and macOS trial done on 26 December) |
+| 2 to 4 January | checks and bug fixes only |
+| 5 January | version 3.0.0 and the last README |
+| 7 January, 00:00 | the end |
+
+The dates were moved forward on 31 December 2026. Version 3.0.0 has no new features. It comes after two checks in a row that find nothing, with all tests passing on x86-64 and ARM.
