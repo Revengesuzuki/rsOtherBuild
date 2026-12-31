@@ -32,16 +32,20 @@ std::vector<std::string> Tree::configure_command() const {
         c_opt = cache(normal_dir, "CMAKE_C_FLAGS_" + type);
         cxx_opt = cache(normal_dir, "CMAKE_CXX_FLAGS_" + type);
     }
-    if (own_type.empty() || !config_flags.empty()) {
-        std::string extra = config_flags.empty() ? "" : " " + join(config_flags, " ");
+    const bool second_route = !config_flags.empty() || !cxx_config_flags.empty();
+    if (own_type.empty() || second_route) {
+        std::string extra, extra_cxx;
+        for (const auto& f : config_flags) extra += " " + f;
+        extra_cxx = extra;
+        for (const auto& f : cxx_config_flags) extra_cxx += " " + f;
         c.push_back("-DCMAKE_C_FLAGS_" + type + "=" + c_opt + extra);
-        c.push_back("-DCMAKE_CXX_FLAGS_" + type + "=" + cxx_opt + extra);
+        c.push_back("-DCMAKE_CXX_FLAGS_" + type + "=" + cxx_opt + extra_cxx);
         // the project may choose another build type than the one it is asked for
         for (const std::string other : {"DEBUG", "RELEASE", "RELWITHDEBINFO", "MINSIZEREL"}) {
-            if (extra.empty() || other == type) continue;
+            if (!second_route || other == type) continue;
             for (const std::string language : {"C", "CXX"}) {
                 std::string variable = "CMAKE_" + language + "_FLAGS_" + other;
-                c.push_back("-D" + variable + "=" + cache(normal_dir, variable) + extra);
+                c.push_back("-D" + variable + "=" + cache(normal_dir, variable) + (language == "C" ? extra : extra_cxx));
             }
         }
     }

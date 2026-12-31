@@ -54,18 +54,21 @@ enum class Status {
     not_available,   // compiler, linker or CPU is missing
     not_configured,
     not_built,
+    not_compared,  // other-library: no test passes in the build it is compared with
 };
 
 struct SettingResult {
     Setting setting;
     Status status = Status::checked;
     std::string note;
-    std::string compiler;  // set for other-compiler
+    std::string compiler;  // set for other-compiler and other-library
     Reach reach;
     int expected = 0;  // tests that pass in the normal build
     int ran = 0;
+    int not_compared = 0;  // other-library: tests that already fail with Clang and libstdc++
     bool incomplete_build = false;
     std::string error;
+    std::string reference_error;  // other-library: the first error of the build it is compared with
     std::vector<Finding> findings;
     std::vector<Finding> doubtful;         // failed, but not because of the setting as far as anyone can tell
     std::vector<std::string> passes_only_here;  // fail in the normal build every time, not a finding

@@ -17,6 +17,7 @@ std::vector<Setting> make(Arch arch) {
         {SettingId::stack_pattern, "stack-pattern", "uninitialised local variables hold a pattern", {"-ftrivial-auto-var-init=pattern"}, {}, {}, true, {}},
         math,
         {SettingId::other_compiler, "other-compiler", "Clang in place of GCC, or GCC in place of Clang", {}, {}, {}, true, {}},
+        {SettingId::other_library, "other-library", "the C++ standard library libc++ in place of libstdc++, with Clang", {}, {}, {}, true, {}, {"-stdlib=libc++"}},
         {SettingId::reverse_init, "reverse-init", "globals in different files are set up in the opposite order", {}, {"-fuse-ld=lld", "-Wl,--shuffle-sections=.init_array*=-1"}, {}, true, {}},
         {SettingId::no_asserts, "no-asserts", "assert() is compiled out, as in a CMake release build", {"-DNDEBUG"}, {}, {}, true, {}},
     };

@@ -14,6 +14,7 @@ enum class Kind {
     no_build,  // compiles in the normal build and not with the setting
     killed,    // ended by SIGKILL, which is what the system does when memory runs out
     not_started,    // the system did not find a shared library, so the program never ran
+    two_libraries,  // fails, but its program loads libstdc++ besides libc++
     missing_parts,  // fails, but the build with the setting is not complete
 };
 

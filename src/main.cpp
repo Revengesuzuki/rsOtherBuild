@@ -38,7 +38,8 @@ in every build and lists the tests that pass normally and fail only there.
                        setting (default: 600, 0 for no search)
   --cxx, --cc PATH     compilers of the normal build
   --other-cxx, --other-cc PATH
-                       compilers for the other-compiler setting
+                       compilers for other-compiler, and for other-library
+                       if the normal build is not done with Clang
   --json FILE          write the full result as JSON
   --markdown FILE      add a summary to this file
   --fast               try the settings that only add flags in one build first,

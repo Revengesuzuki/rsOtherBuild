@@ -5,7 +5,7 @@
 
 namespace rsob {
 
-enum class SettingId { dirty_heap, char_sign, stack_pattern, contraction, other_compiler, reverse_init, no_asserts };
+enum class SettingId { dirty_heap, char_sign, stack_pattern, contraction, other_compiler, other_library, reverse_init, no_asserts };
 
 enum class Arch { x86_64, aarch64 };
 #if defined(__aarch64__)
@@ -23,6 +23,7 @@ struct Setting {
     std::vector<std::pair<std::string, std::string>> env;  // for the test run
     bool rebuild = true;
     std::string elsewhere;            // name of the opposite setting on the other architecture
+    std::vector<std::string> cxxflags = {};  // for C++ only
 };
 
 // char is signed and nothing is fused on x86-64, and it is the other way round on ARM,

@@ -25,6 +25,7 @@ const char* status_name(const SettingResult& s) {
         case Status::not_available: return "not available";
         case Status::not_configured: return "did not configure";
         case Status::not_built: return "did not build";
+        case Status::not_compared: return "not compared";
     }
     return "";
 }
@@ -39,6 +40,7 @@ const char* kind_name(Kind k) {
         case Kind::killed: return "killed";
         case Kind::not_started: return "not started";
         case Kind::missing_parts: return "missing parts";
+        case Kind::two_libraries: return "linked to both libraries";
     }
     return "";
 }
@@ -49,17 +51,18 @@ std::string result_line(const SettingResult& s) {
     switch (s.status) {
         case Status::checked: break;
         case Status::not_configured:
+        case Status::not_compared:
         case Status::not_built: return std::string(status_name(s)) + (s.error.empty() ? "" : ": " + s.error);
         default: return std::string(status_name(s)) + ": " + s.note;
     }
-    size_t fails = 0, hangs = 0, slow = 0, unsteady = 0, killed = 0, missing = 0, not_started = 0;
+    size_t fails = 0, hangs = 0, slow = 0, unsteady = 0, killed = 0, missing = 0, not_started = 0, both = 0;
     bool no_build = false;
     for (const auto& f : s.findings) {
         if (f.kind == Kind::no_build) no_build = true;
         else (f.kind == Kind::hang ? hangs : fails)++;
     }
     if (no_build) p.push_back("does not build only here: " + s.error);
-    for (const auto& f : s.doubtful) (f.kind == Kind::too_slow ? slow : f.kind == Kind::killed ? killed : f.kind == Kind::missing_parts ? missing : f.kind == Kind::not_started ? not_started : unsteady)++;
+    for (const auto& f : s.doubtful) (f.kind == Kind::too_slow ? slow : f.kind == Kind::killed ? killed : f.kind == Kind::missing_parts ? missing : f.kind == Kind::not_started ? not_started : f.kind == Kind::two_libraries ? both : unsteady)++;
     if (fails) p.push_back(count(fails, "test fails", "tests fail") + " only here");
     if (hangs) p.push_back(count(hangs, "test hangs", "tests hang") + " only here");
     // with none left, the lines below say what became of them
@@ -69,10 +72,12 @@ std::string result_line(const SettingResult& s) {
     if (killed) p.push_back(count(killed, "test was", "tests were") + " killed, by the system because memory ran out, or by rsotherbuild because it printed too much");
     if (not_started) p.push_back(count(not_started, "test", "tests") + " could not start, because a shared library was not found");
     if (missing) p.push_back(count(missing, "test fails", "tests fail") + " where parts of the build are missing");
+    if (both) p.push_back(count(both, "test fails", "tests fail") + " whose program loads libstdc++ as well, over a finished library that was built with it");
     if (!s.not_repeated.empty()) p.push_back(std::to_string(s.not_repeated.size()) + " more failed and were not repeated");
     if (!s.passes_only_here.empty()) p.push_back(count(s.passes_only_here.size(), "test that fails normally passes", "tests that fail normally pass") + " here");
     if (!s.passes_not_repeated.empty()) p.push_back(std::to_string(s.passes_not_repeated.size()) + " more passed only here and were not repeated");
-    if (s.ran < s.expected) p.push_back(std::to_string(s.expected - s.ran) + " of " + std::to_string(s.expected) + " did not run");
+    if (s.not_compared) p.push_back(count(static_cast<size_t>(s.not_compared), "test does", "tests do") + " not pass with Clang and libstdc++ and can't be compared" + (s.reference_error.empty() ? "" : ". Some files did not build there: " + s.reference_error));
+    if (const int left = s.expected - s.ran - s.not_compared; left > 0) p.push_back(std::to_string(left) + " of " + std::to_string(s.expected) + " did not run");
     if (s.incomplete_build && !no_build) p.push_back("some files did not build: " + s.error);
     if (s.reach.applied < s.reach.files) {
         std::string unit = s.setting.id == SettingId::reverse_init ? " linked files" : " source files";
@@ -109,16 +114,18 @@ std::string in_source_line(const Report& r) {
 std::string change(const SettingResult& s) {
     std::vector<std::string> p;
     if (!s.setting.flags.empty()) p.push_back("compiler flags " + join(s.setting.flags, " "));
+    if (!s.setting.cxxflags.empty()) p.push_back("C++ compiler flags " + join(s.setting.cxxflags, " "));
     if (!s.setting.ldflags.empty()) p.push_back("linker flags " + join(s.setting.ldflags, " "));
     for (const auto& [k, v] : s.setting.env) p.push_back("environment " + k + "=" + v);
     if (!s.compiler.empty()) p.push_back("compiler " + s.compiler);
     return join(p, ", ");
 }
 
-std::string finding_detail(const Finding& f, const std::string& setting) {
+std::string finding_detail(const Finding& f, const SettingResult& s) {
+    const std::string& setting = s.setting.name;
     if (f.kind == Kind::no_build) return "normal build: no error\n" + setting + ": an error";
     std::string n = std::to_string(f.repeats);
-    return "normal build: passed " + std::to_string(f.normal_passed) + " of " + n + ", up to " + seconds(f.normal_seconds) + (f.passes_with_gaps ? ". It also passes without the files that are missing in the other build" : "") + "\n" + setting + ": " +
+    return (s.setting.id == SettingId::other_library ? "with libstdc++: passed " : "normal build: passed ") + std::to_string(f.normal_passed) + " of " + n + ", up to " + seconds(f.normal_seconds) + (f.passes_with_gaps ? ". It also passes without the files that are missing in the other build" : "") + "\n" + setting + ": " +
            (f.kind == Kind::hang || f.kind == Kind::too_slow ? "stopped after " + seconds(f.changed_seconds) + ", " : "failed ") + std::to_string(f.changed_failed) + " of " + n +
            (f.reason.empty() ? "" : " (" + f.reason + ")");
 }
@@ -202,7 +209,7 @@ std::string text_report(const Report& r) {
     if (std::string t = shared_build(r); !t.empty()) out += "\n" + t + "\n";
     for (const auto& s : r.settings) {
         for (const auto& f : s.findings) {
-            out += "\n" + one_line(f.test) + " " + kind_name(f.kind) + " with " + s.setting.name + "\n" + indent(finding_detail(f, s.setting.name), "  ");
+            out += "\n" + one_line(f.test) + " " + kind_name(f.kind) + " with " + s.setting.name + "\n" + indent(finding_detail(f, s), "  ");
             if (!f.output.empty()) out += std::string(f.kind == Kind::no_build ? "  the first error:\n" : "  end of its output:\n") + indent(f.output, "    ");
             if (std::string b = behind_line(f.behind); !b.empty()) out += "  " + b + "\n";
             out += "  run it again: " + shell_join(f.command) + "\n";
@@ -211,7 +218,7 @@ std::string text_report(const Report& r) {
             if (!s.note.empty()) out += "  " + s.setting.name + ": " + s.note + "\n";
             out += "  what was changed: " + change(s) + "\n";
         }
-        for (const auto& f : s.doubtful) out += "\n" + one_line(f.test) + " is " + kind_name(f.kind) + " with " + s.setting.name + ", not counted\n" + indent(finding_detail(f, s.setting.name), "  ");
+        for (const auto& f : s.doubtful) out += "\n" + one_line(f.test) + " is " + kind_name(f.kind) + " with " + s.setting.name + ", not counted\n" + indent(finding_detail(f, s), "  ");
         if (!s.passes_only_here.empty()) out += "\n" + one_line(join(s.passes_only_here, ", ")) + (s.passes_only_here.size() == 1 ? " fails in the normal build and passes with " : " fail in the normal build and pass with ") + s.setting.name + "\n  what was changed: " + change(s) + "\n";
         if (!s.not_repeated.empty()) out += "\n" + s.setting.name + ", failed once and not repeated: " + one_line(join(s.not_repeated, ", ")) + "\n";
     }
@@ -229,7 +236,7 @@ std::string markdown_report(const Report& r) {
     for (const auto& s : r.settings)
         for (const auto& f : s.findings) {
             out += "\n### " + plain(f.test) + " " + kind_name(f.kind) + " with `" + s.setting.name + "`\n\n";
-            for (const auto& l : split_lines(finding_detail(f, s.setting.name))) out += "- " + plain(l) + "\n";
+            for (const auto& l : split_lines(finding_detail(f, s))) out += "- " + plain(l) + "\n";
             if (std::string b = behind_line(f.behind); !b.empty()) out += "- " + plain(b) + "\n";
             out += "- what was changed: " + plain(change(s)) + "\n";
             if (!s.note.empty()) out += "- " + plain(s.note) + "\n";
@@ -249,7 +256,7 @@ std::string json_report(const Report& r) {
     for (size_t i = 0; i < r.settings.size(); ++i) {
         const auto& s = r.settings[i];
         out += std::string(i ? "," : "") + "\n    {\"name\": " + json_quote(s.setting.name) + ", \"status\": " + json_quote(status_name(s)) + ", \"note\": " + json_quote(s.note) + ", \"error\": " + json_quote(s.error) +
-               ", \"built_fully\": " + (s.incomplete_build ? "false" : "true") + ", \"tests_expected\": " + std::to_string(s.expected) + ", \"tests_run\": " + std::to_string(s.ran) + ", \"files\": " + std::to_string(s.reach.files) +
+               ", \"reference_error\": " + json_quote(s.reference_error) + ", \"built_fully\": " + (s.incomplete_build ? "false" : "true") + ", \"tests_expected\": " + std::to_string(s.expected) + ", \"tests_run\": " + std::to_string(s.ran) + ", \"tests_not_compared\": " + std::to_string(s.not_compared) + ", \"files\": " + std::to_string(s.reach.files) +
                ", \"files_applied\": " + std::to_string(s.reach.applied) + ", \"files_already\": " + std::to_string(s.reach.already) + ", \"seconds\": " + std::to_string(s.seconds) + ",\n     \"findings\": [";
         for (size_t k = 0; k < s.findings.size(); ++k) out += (k ? ",\n       " : "") + finding_json(s.findings[k]);
         out += "],\n     \"not_counted\": [";

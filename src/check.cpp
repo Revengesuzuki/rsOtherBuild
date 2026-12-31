@@ -14,6 +14,7 @@
 #include <set>
 #include <stdexcept>
 #include <thread>
+#include <tuple>
 #include <utility>
 
 #include "process.h"
@@ -28,6 +29,7 @@ namespace {
 constexpr const char* marker = ".rsotherbuild";
 constexpr const char* set_aside = "normal-set-aside";
 constexpr const char* changed_aside = "changed-set-aside";
+constexpr const char* library_control = "other-library-control";
 
 // Fresh memory from the kernel is zero, so any other value comes from the C library.
 constexpr const char* heap_probe = R"(#include <stdlib.h>
@@ -35,6 +37,11 @@ int main(void) {
     volatile unsigned char* volatile p = malloc(4096);
     return p && p[100] != 0 && p[100] == p[2000] && p[2000] == p[4000] ? 0 : 1;
 }
+)";
+
+constexpr const char* library_probe = R"(#include <string>
+#include <iostream>
+int main(int argc, char**) { std::cout << std::to_string(argc); return 0; }
 )";
 
 double now() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
@@ -197,7 +204,7 @@ public:
             }
             say_(s.name);
             double t = now();
-            SettingResult x = one(s, r.baseline);
+            SettingResult x = s.id == SettingId::other_library && !clang_ ? library_against_clang(s, r.baseline) : one(s, r.baseline);
             x.seconds = now() - t;
             r.settings.push_back(std::move(x));
         }
@@ -206,6 +213,22 @@ public:
     }
 
 private:
+    // A build with Clang, and what other-library needs to know about it.
+    struct Reference {
+        Tree tree;
+        std::optional<std::vector<TestResult>> results;
+        std::set<fs::path> made;
+        std::vector<CompileCommand> commands;
+        bool incomplete = false;
+        bool can_go = false;  // nobody needs it afterwards
+        Status status = Status::checked;
+        std::string error;
+    };
+
+    bool wanted(SettingId id) const {
+        return std::any_of(all_settings().begin(), all_settings().end(), [&](const Setting& s) { return s.id == id && wanted(s); });
+    }
+
     bool wanted(const Setting& s) const {
         auto in = [&](const std::vector<std::string>& v) { return std::find(v.begin(), v.end(), s.name) != v.end(); };
         return (o_.only.empty() || in(o_.only)) && !in(o_.skip);
@@ -607,14 +630,32 @@ private:
                 if (this_arch == Arch::x86_64 && !cpu_has({"fma", "avx2", "bmi1", "bmi2", "movbe", "f16c"})) return gave_up(x, Status::not_available, "this CPU has no fused multiply-add");
                 return false;
             case SettingId::other_compiler: {
-                std::string cxx = o_.other_cxx.empty() ? find_versioned(clang_ ? "g++" : "clang++") : find_program(o_.other_cxx);
-                std::string cc = !o_.other_cc.empty() ? find_program(o_.other_cc) : cxx.empty() ? "" : c_compiler_for(cxx);
+                const auto [cc, cxx] = second_compiler();
                 if (cxx.empty() || cc.empty()) return gave_up(x, Status::not_available, std::string("no second compiler found, looked for ") + (o_.other_cxx.empty() ? (clang_ ? "g++" : "clang++") : o_.other_cxx.c_str()));
                 if (is_clang(cxx) == clang_ && o_.other_cxx.empty()) return gave_up(x, Status::not_available, cxx + " is the same compiler under another name");
                 t.cxx = cxx;
                 t.cc = cc;
                 x.compiler = cxx;
                 x.note = trim(split_lines(capture({cxx, "--version"}) + "\n").front());
+                return false;
+            }
+            case SettingId::other_library: {
+                std::string cc = cc_, cxx = cxx_;
+                if (!clang_) std::tie(cc, cxx) = second_compiler();
+                if (cxx.empty() || cc.empty() || !is_clang(cxx)) return gave_up(x, Status::not_available, "Clang was not found");
+                fs::path source = work_ / "library-probe.cpp", program = work_ / "library-probe";
+                std::ofstream(source) << library_probe;
+                auto command = x.setting.cxxflags;
+                command.insert(command.begin(), cxx);
+                add(command, {source.string(), "-o", program.string()});
+                const bool works = rsob::run({command, {}, {}, {}, 60}).ok() && rsob::run({{program.string()}, {}, {}, {}, 20}).ok();
+                fs::remove(source);
+                fs::remove(program);
+                if (!works) return gave_up(x, Status::not_available, "a small program does not build with " + cxx + " and libc++. On Ubuntu it is in the packages libc++-dev and libc++abi-dev");
+                t.cxx = cxx;
+                t.cc = cc;
+                x.compiler = cxx;
+                x.note = trim(split_lines(capture({cxx, "--version"}) + "\n").front()) + ", compared with a build by the same compiler with libstdc++";
                 return false;
             }
             case SettingId::reverse_init: {
@@ -640,7 +681,7 @@ private:
     static bool nothing_changed(SettingResult& x) {
         const Reach& r = x.reach;
         if (r.applied > 0) return false;
-        if (r.files == 0) return gave_up(x, Status::not_applied, x.setting.id == SettingId::reverse_init ? "the build links no program or library" : "no compile command to check it against");
+        if (r.files == 0) return gave_up(x, Status::not_applied, x.setting.id == SettingId::reverse_init ? "the build links no program or library" : x.setting.id == SettingId::other_library ? "the project has no C++ files" : "no compile command to check it against");
         if (r.already == r.files) return gave_up(x, Status::same_as_normal, "the normal build already does this");
         if (!r.blocker.empty()) return gave_up(x, Status::not_applied, "the project uses " + r.blocker);
         return gave_up(x, Status::not_applied, "the project drops the flags it is given");
@@ -654,7 +695,7 @@ private:
         std::vector<SettingResult> group;
         std::vector<std::string> names, flags;
         for (const Setting& s : all_settings()) {
-            if (!wanted(s) || !s.rebuild || s.id == SettingId::other_compiler) continue;
+            if (!wanted(s) || !s.rebuild || s.id == SettingId::other_compiler || s.id == SettingId::other_library) continue;
             // without asserts the tests would no longer notice what the other settings do
             if (s.id == SettingId::no_asserts) continue;
             SettingResult x;
@@ -731,15 +772,17 @@ private:
             make_room(t);
             add_before(t.cflags, s.flags);
             add_before(t.cxxflags, s.flags);
+            add_before(t.cxxflags, s.cxxflags);
             add(t.ldflags, x.setting.ldflags);
             bool ok = configure(t);
             bool from_commands = s.id != SettingId::reverse_init;
             auto measure = [&] { return measure_reach(s, normal_db_, commands_of(t), t.cc, t.cxx, ask_compiler_to_fuse); };
             if (ok && from_commands) {
                 x.reach = measure();
-                if (x.reach.applied == 0 && x.reach.missing > 0 && !s.flags.empty()) {
+                if (x.reach.applied == 0 && x.reach.missing > 0 && !(s.flags.empty() && s.cxxflags.empty())) {
                     make_room(t);
                     t.config_flags = s.flags;
+                    t.cxx_config_flags = s.cxxflags;
                     ok = configure(t);
                     if (ok) x.reach = measure();
                 }
@@ -748,6 +791,7 @@ private:
             x.build_command = t.build_command();
             if (!ok) {
                 x.error = copy_error_.empty() ? t.why("configure") : copy_error_;
+                keep_for_library(x, t, {}, {});
                 gave_up(x, Status::not_configured, t.log("configure").string());
                 return x;
             }
@@ -767,6 +811,8 @@ private:
                     f.command = t.build_command();
                     x.findings.push_back(std::move(f));
                 }
+                if (s.id == SettingId::other_library)
+                    if (const std::string e = missing_from_library(t.log_text("build")); !e.empty()) x.error = "it probably links a finished library that was built with libstdc++: " + e;
                 if (x.error.empty()) x.error = "see " + t.log("build").string();
             }
             if (!from_commands) {
@@ -778,7 +824,9 @@ private:
             if (nothing_changed(x)) return x;
         }
 
+        const auto made = s.id == SettingId::other_compiler ? t.made() : std::set<fs::path>();
         auto results = t.run_tests(x.setting.env, limit_, o_.test_jobs);
+        keep_for_library(x, t, results, made);
         std::vector<std::string> unchecked;
         auto diff = differences(base, results.value_or(std::vector<TestResult>()), unchecked);
         x.ran = x.expected - static_cast<int>(unchecked.size());
@@ -804,6 +852,7 @@ private:
             Finding f;
             f.test = d.name;
             f.kind = judge(a, b);
+            if (s.id == SettingId::other_library && is_finding(f.kind) && loads_both(t, d.name)) f.kind = Kind::two_libraries;
             f.repeats = o_.repeat;
             for (const auto& r : a) { f.normal_passed += r.outcome == Outcome::passed; f.normal_seconds = std::max(f.normal_seconds, r.seconds); }
             for (const auto& r : b) {
@@ -849,6 +898,10 @@ private:
     // Names the source files behind each finding, by linking object files of `t` into a copy of the normal build.
     void find_files(SettingResult& x, const Tree& t, const std::map<std::string, std::vector<TestResult>>& failures) {
         if (!x.setting.rebuild || x.setting.id == SettingId::reverse_init || o_.search_time <= 0) return;
+        if (x.setting.id == SettingId::other_library) {
+            for (Finding& f : x.findings) f.behind.why_not = "object files made for two standard libraries can't be linked together";
+            return;
+        }
         std::vector<Finding*> open;
         for (auto& f : x.findings)
             if (failures.count(f.test) > 0) open.push_back(&f);
@@ -909,7 +962,7 @@ private:
         Behind search(const std::string& test, const std::vector<TestResult>& failure) {
             Behind out;
             // Only what the test's program is made of, if that is enough to make it fail.
-            targets_ = programs_of(test);
+            targets_ = c_.programs_of(copy_, test);
             Parts parts = parts_of(targets_);
             try {
                 const bool can_cure = setting_ == SettingId::stack_pattern;
@@ -970,22 +1023,6 @@ private:
                 if (fits && always(rest, all, Trial::passes)) return {groups, {}};
             }
             return {};
-        }
-
-        // Targets whose program the test starts.
-        std::set<std::string> programs_of(const std::string& test) const {
-            std::set<std::string> out;
-            const auto words = copy_.words_of(test);
-            for (const auto& [id, t] : c_.targets_)
-                for (const auto& file : t.files) {
-                    if (t.type != "EXECUTABLE") continue;
-                    const std::string path = (copy_.dir / file).lexically_normal().string();
-                    for (const auto& w : words) {
-                        const size_t at = w.find(path), end = at + path.size();
-                        if (at != w.npos && (end == w.size() || std::string(" \"';,)").find(w[end]) != std::string::npos)) out.insert(id);
-                    }
-                }
-            return out;
         }
 
         // The objects that go into these targets, or all.
@@ -1207,8 +1244,156 @@ private:
     }
 
     // Build trees are kept only where there is something to look at.
-    void finish(const SettingResult& x, const Tree& t) const {
-        if (!o_.keep && x.setting.rebuild && x.findings.empty()) drop(t);
+    void finish(const SettingResult& x, const Tree& t) {
+        if (o_.keep || !x.setting.rebuild || !x.findings.empty()) return;
+        if (reference_ && reference_->tree.root == t.root) reference_->can_go = true;
+        else drop(t);
+    }
+
+    // The C and the C++ compiler for other-compiler. Either can be empty.
+    std::pair<std::string, std::string> second_compiler() const {
+        std::string cxx = o_.other_cxx.empty() ? find_versioned(clang_ ? "g++" : "clang++") : find_program(o_.other_cxx);
+        std::string cc = !o_.other_cc.empty() ? find_program(o_.other_cc) : cxx.empty() ? "" : c_compiler_for(cxx);
+        return {cc, cxx};
+    }
+
+    // The first error about something from libc++ that is in no object file or library.
+    static std::string missing_from_library(const std::string& log) {
+        for (const auto& l : split_lines(log))
+            if (l.find("std::__1::") != l.npos && (l.find("undefined reference to ") != l.npos || l.find("undefined symbol: ") != l.npos)) return printable(trim(l).substr(0, 300));
+        return {};
+    }
+
+    // With GCC as the normal compiler, the build of other-compiler is what other-library is compared with.
+    void keep_for_library(const SettingResult& x, const Tree& t, const std::optional<std::vector<TestResult>>& results, const std::set<fs::path>& made) {
+        if (x.setting.id != SettingId::other_compiler || clang_ || !is_clang(t.cxx) || !wanted(SettingId::other_library)) return;
+        // before a build there is nothing in `made`
+        reference_ = Reference{t, results, made, commands_of(t), x.incomplete_build, false, made.empty() ? Status::not_configured : Status::checked, x.error};
+    }
+
+    // Builds the project with Clang and libstdc++, if other-compiler has not done it.
+    void build_reference(const Tree& like) {
+        Tree t = like;
+        place(t, library_control);
+        make_room(t);
+        say_("other-library: first a build with Clang and libstdc++");
+        reference_ = Reference{t, {}, {}, {}, false, true, Status::checked, {}};
+        Reference& r = *reference_;
+        if (!configure(t)) {
+            r.status = Status::not_configured;
+            r.error = copy_error_.empty() ? t.why("configure") : copy_error_;
+            return;
+        }
+        r.commands = commands_of(t);
+        r.incomplete = !t.build() && (!normal_incomplete_ || lacks_something(t));
+        if (r.incomplete) r.error = t.why("build", normal_incomplete_ ? normal_log_for(t) : "");
+        r.made = t.made();
+        r.results = t.run_tests({}, limit_, o_.test_jobs);
+    }
+
+    // libc++ comes with Clang. If GCC makes the normal build, a difference to that could also come from the
+    // compiler, so a build with Clang and libstdc++ takes its place here.
+    SettingResult library_against_clang(const Setting& s, const Baseline& base) {
+        SettingResult x;
+        x.setting = s;
+        x.expected = static_cast<int>(base.steady.size());
+        Tree like = base_;
+        if (unavailable(x, like)) return drop_reference(x);
+        if (!reference_) build_reference(like);
+        Reference& r = *reference_;
+        if (r.status != Status::checked) {
+            gave_up(x, r.status, x.note);
+            x.error = "already with Clang and libstdc++, which it is compared with: " + r.error;
+            return drop_reference(x);
+        }
+        const Setting other = *std::find_if(all_settings().begin(), all_settings().end(), [](const Setting& o) { return o.id == SettingId::other_compiler; });
+        if (const Reach reach = measure_reach(other, normal_db_, r.commands, like.cc, like.cxx, ask_compiler_to_fuse); reach.applied == 0) {
+            gave_up(x, Status::not_applied, "the project chooses its compiler itself");
+            return drop_reference(x);
+        }
+        // the tests that pass in both
+        const auto results = r.results.value_or(std::vector<TestResult>());
+        Baseline both = split_baseline(results, results);
+        std::erase_if(both.steady, [&](const TestResult& t) { return std::none_of(base.steady.begin(), base.steady.end(), [&](const TestResult& b) { return b.name == t.name; }); });
+        std::erase_if(both.failing, [&](const std::string& t) { return std::find(base.failing.begin(), base.failing.end(), t) == base.failing.end(); });
+        if (both.steady.empty()) {
+            gave_up(x, Status::not_compared, "");
+            x.error = "no test passes with Clang and libstdc++, which it is compared with" + (r.error.empty() ? "" : ". The first error: " + r.error);
+            return drop_reference(x);
+        }
+        Reference normal;
+        std::map<std::string, std::vector<TestResult>> repeats;
+        double limit = limit_for(both.slowest, o_.test_timeout);
+        auto exchange = [&] {
+            std::swap(base_, normal.tree);
+            std::swap(made_, normal.made);
+            std::swap(normal_db_, normal.commands);
+            std::swap(normal_incomplete_, normal.incomplete);
+            std::swap(repeats_, repeats);
+            std::swap(limit_, limit);
+        };
+        normal.tree = r.tree;
+        normal.made = r.made;
+        normal.commands = r.commands;
+        normal.incomplete = r.incomplete || normal_incomplete_;
+        exchange();
+        try {
+            x = one(s, both);
+        } catch (...) {
+            exchange();
+            throw;
+        }
+        exchange();
+        x.reference_error = r.error;
+        x.not_compared = static_cast<int>(base.steady.size() - both.steady.size());
+        x.expected = static_cast<int>(base.steady.size());
+        return drop_reference(x);
+    }
+
+    SettingResult drop_reference(const SettingResult& x) {
+        if (reference_ && reference_->can_go && !o_.keep) drop(reference_->tree);
+        reference_.reset();
+        return x;
+    }
+
+    // Targets whose program the test starts.
+    std::set<std::string> programs_of(const Tree& t, const std::string& test) const {
+        std::set<std::string> out;
+        const auto words = t.words_of(test);
+        for (const auto& [id, target] : targets_)
+            for (const auto& file : target.files) {
+                if (target.type != "EXECUTABLE") continue;
+                const std::string path = (t.dir / file).lexically_normal().string();
+                for (const auto& w : words) {
+                    for (size_t at = 0; (at = w.find(path, at)) != w.npos; ++at)
+                        if (const size_t end = at + path.size(); end == w.size() || std::string(" \"';,)").find(w[end]) != std::string::npos) out.insert(id);
+                }
+            }
+        return out;
+    }
+
+    // True if a program of the test, or something that is built for it, loads libstdc++ next to libc++. Then a
+    // finished library was made for the other one, and the two may take each other's objects for their own.
+    // If the test names no program of the project, all of them are looked at.
+    bool loads_both(const Tree& t, const std::string& test) const {
+        std::set<std::string> seen;
+        const auto programs = programs_of(t, test);
+        std::vector<std::string> open(programs.begin(), programs.end());
+        if (open.empty())
+            for (const auto& [id, target] : targets_) open.push_back(id);
+        while (!open.empty()) {
+            const std::string id = open.back();
+            open.pop_back();
+            auto it = targets_.find(id);
+            if (it == targets_.end() || !seen.insert(id).second) continue;
+            add(open, it->second.needs);
+            if (it->second.type != "EXECUTABLE" && it->second.type != "SHARED_LIBRARY" && it->second.type != "MODULE_LIBRARY") continue;
+            for (const auto& file : it->second.files) {
+                const std::string loaded = capture({"ldd", (t.dir / file).string()});
+                if (loaded.find("libstdc++.so") != loaded.npos && loaded.find("libc++.so") != loaded.npos) return true;
+            }
+        }
+        return false;
     }
 
     const Options& o_;
@@ -1230,6 +1415,7 @@ private:
     Tree base_;
     std::vector<CompileCommand> normal_db_;
     std::map<std::string, std::vector<TestResult>> repeats_;
+    std::optional<Reference> reference_;  // for other-library, if GCC makes the normal build
     std::map<std::string, SettingResult> cleared_;  // settled by together()
     double limit_ = 120;
 };

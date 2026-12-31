@@ -104,6 +104,11 @@ State state_of(const Setting& s, const CompileCommand& c, const FuseProbe& probe
             bool on = !f.empty() && f != "-UNDEBUG";
             return {on, on ? "" : f};
         }
+        case SettingId::other_library: {
+            std::string f = last_flag(c.argv, [](const std::string& a) { return starts(a, "-stdlib="); });
+            bool on = f == "-stdlib=libc++";
+            return {on, on ? "" : f};
+        }
         case SettingId::contraction: return contraction_state(s, c, probe);
         default: return {};
     }
@@ -171,6 +176,7 @@ Reach measure_reach(const Setting& setting, const std::vector<CompileCommand>& n
     for (const auto& c : normal) before[{c.file, c.output}] = &c;
     Reach r;
     for (const auto& c : changed) {
+        if (setting.id == SettingId::other_library && is_c(c.file)) continue;
         ++r.files;
         if (setting.id == SettingId::other_compiler) {
             std::string used = compiler_of(c.argv);
