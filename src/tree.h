@@ -55,11 +55,11 @@ struct Tree {
     // with Make, CMake lets such files be deleted.
     std::vector<std::filesystem::path> failed_outputs() const;
 
-    // Files in the source folder that the build will write over, and programs that it will put there, relative
-    // to that folder. Asks Ninja, or CMake about the programs if the project is built with Make, which needs
-    // ask_for_programs() before configure(). Leaves out the folder `except`.
+    // Files that the build says it will put into the source folder, relative to that folder. Asks Ninja, or reads
+    // the makefiles and what CMake says about the programs, which needs ask_for_programs() before configure().
+    // Leaves out the folder `except`. The ones that are neither there nor in `root` go to `elsewhere`.
     void ask_for_programs() const;
-    std::vector<std::filesystem::path> will_write_into_source(const std::filesystem::path& except) const;
+    std::vector<std::filesystem::path> will_write_into_source(const std::filesystem::path& except, std::vector<std::filesystem::path>& elsewhere) const;
 
     // Fills in `needs`. CTest runs a fixture along with a single test, but not what its DEPENDS names.
     void read_needs();
@@ -77,11 +77,13 @@ struct Tree {
     static std::string cache(const std::filesystem::path& build_dir, const std::string& variable);
 };
 
+// The files of a project with their size and date, and links with what they lead to, without the folder `except`, build folders, and folders
+// where tools keep things of their own.
+using Files = std::map<std::filesystem::path, std::pair<std::string, std::filesystem::file_time_type>>;
+Files files_in(const std::filesystem::path& folder, const std::filesystem::path& except);
+
 // True if a file with this content is a program or a library.
 bool is_compiled(std::string_view content);
-// Programs and libraries in `folder` that are not older than `start`. Leaves out the folder `except`
-// and every other build folder.
-std::vector<std::filesystem::path> written_since(const std::filesystem::path& folder, std::filesystem::file_time_type start, const std::filesystem::path& except);
 // Copies a project, but not the folder `except`, no build folder, and none of the files in `without`.
 void copy_source(const std::filesystem::path& from, const std::filesystem::path& to, const std::filesystem::path& except, const std::vector<std::filesystem::path>& without);
 

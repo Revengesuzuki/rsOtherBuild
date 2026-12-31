@@ -93,7 +93,8 @@ std::vector<std::string> flags_of(std::vector<std::string>& args, const std::str
     return v.empty() ? std::vector<std::string>() : std::vector<std::string>{v};
 }
 
-void add(std::vector<std::string>& to, const std::vector<std::string>& from) { to.insert(to.end(), from.begin(), from.end()); }
+template <class T>
+void add(std::vector<T>& to, const std::vector<T>& from) { to.insert(to.end(), from.begin(), from.end()); }
 
 // In front of the user's own flags, so that a later one of theirs still wins.
 void add_before(std::vector<std::string>& to, const std::vector<std::string>& from) { to.insert(to.begin(), from.begin(), from.end()); }
@@ -114,6 +115,12 @@ std::string file_in_error(const std::string& error, const fs::path& source) {
     if (!file.is_absolute()) return file.string();
     fs::path relative = file.lexically_relative(source);
     return relative.empty() || *relative.begin() == ".." ? file.string() : relative.string();
+}
+
+std::string start_of(const fs::path& file) {
+    char head[8] = {};
+    std::ifstream(file, std::ios::binary).read(head, sizeof head);
+    return {head, sizeof head};
 }
 
 std::string with_other_folder(std::string text, const std::string& from, const std::string& to) {
@@ -175,6 +182,7 @@ public:
         Report r;
         r.source = o_.source;
         prepare();
+        say_("the CMake files, build steps and tests of the project run with your rights and can change files outside of the work folder");
         double t0 = now();
         if (!normal(r)) return r;
         r.normal_seconds = now() - t0;
@@ -209,6 +217,9 @@ private:
         if (work_.string().find(';') != std::string::npos) throw std::runtime_error("CMake can't build in " + work_.string() + ", because of the semicolon. Pick another folder with --work.");
         // Build folders are deleted without asking, so nothing of the user's may lie in the work folder.
         const fs::path project = fs::canonical(o_.source), real_work = fs::weakly_canonical(work_);
+        // It takes a backslash for a slash, and would work in another folder.
+        for (const std::string& p : {work_.string(), project.string(), fs::absolute(o_.source).string()})
+            if (p.find('\\') != std::string::npos) throw std::runtime_error("CMake can't use the folder " + p + ", because of the backslash.");
         if (std::mismatch(real_work.begin(), real_work.end(), project.begin(), project.end()).first == real_work.end())
             throw std::runtime_error("The project lies in the work folder " + work_.string() + ", where old builds are deleted. Pick another folder with --work.");
         if (fs::exists(work_) && !fs::is_empty(work_) && !fs::exists(work_ / marker))
@@ -244,8 +255,6 @@ private:
         if (!source_.has_filename()) source_ = source_.parent_path();
         if (std::error_code ec; !fs::equivalent(source_, project, ec)) source_ = project;  // "link/.." is not where it seems to be
         base_.source = source_;
-        place(base_, "normal");
-        base_.normal_dir = base_.dir;
         base_.logs = work_ / "logs";
         base_.name = "normal";
         base_.cc = cc_;
@@ -262,7 +271,10 @@ private:
             return true;
         });
         if (base_.generator != "Ninja" && base_.generator != "Unix Makefiles") throw std::runtime_error("rsotherbuild can only build with Ninja and Unix Makefiles, not with " + base_.generator + ".");
-        base_.cmake_args = args_ = args;
+        generator_ = base_.generator;
+        args_ = args;
+        place(base_, "normal");
+        base_.normal_dir = base_.dir;
         base_.targets = o_.targets;
         base_.jobs = o_.jobs > 0 ? o_.jobs : static_cast<int>(std::max(1u, std::thread::hardware_concurrency()));
         base_.build_timeout = o_.build_timeout;
@@ -300,20 +312,32 @@ private:
         if (fs::exists(fs::symlink_status(t.root))) throw std::runtime_error("Could not delete " + t.root.string() + ", which an earlier run has left behind.");
     }
 
-    // Gives a build its folder, and its own copy of the source if the project needs that.
+    // Gives a build its folder, and its own copy of the source if the project can be built in one. So whatever the
+    // project writes to its source folder stays in the work folder.
     void place(Tree& t, const std::string& name) const {
         t.name = name;
         t.root = work_ / name;
         t.dir = copies_ ? t.root / "build" : t.root;
         if (!copies_) return;
-        t.source = t.root / "source";
+        // some projects look for "../<their own name>"
+        const std::string own = source_.filename().string();
+        const bool usual = !own.empty() && own.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-+.") == own.npos && own[0] != '-';
+        t.source = t.root / "source" / (usual ? own : "project");
         if (inside_) t.dir = t.source / (fs::exists(fs::symlink_status(source_ / "build")) ? "build-rsotherbuild" : "build");
         t.cmake_args = args_;
         for (auto& a : t.cmake_args) a = with_folder_replaced(a, {source_.string(), fs::canonical(source_).string()}, t.source.string());
     }
 
     bool configure(const Tree& t) const {
-        if (copies_ && !fs::exists(t.source)) copy_source(source_, t.source, work_, left_in_source_);
+        copy_error_.clear();
+        try {
+            if (copies_ && !fs::exists(t.source)) copy_source(source_, t.source, work_, left_in_source_);
+        } catch (const std::runtime_error& e) {
+            if (&t == &base_) throw;
+            copy_error_ = e.what();  // the disk may be full, and that is said for this setting only
+            return false;
+        }
+        if (&t == &base_) t.ask_for_programs();
         return t.configure();
     }
 
@@ -336,9 +360,13 @@ private:
         for (const auto& e : fs::directory_iterator(base_.logs)) fs::remove(e.path());
     }
 
-    bool normal_in_copy(Report& r) {
+    // Starts the normal build again, with or without a copy of the source.
+    bool normal_again(Report& r, bool copies) {
         make_room(base_);
-        copies_ = true;
+        r.copied = copies_ = copies;
+        base_.source = source_;
+        base_.cmake_args = args_;
+        base_.generator = generator_;
         place(base_, "normal");
         base_.normal_dir = base_.dir;
         base_.tests.clear();
@@ -346,17 +374,48 @@ private:
         return normal(r);
     }
 
+    // For a project that needs something from outside of its folder. A build there is what the user does too, but
+    // only the normal one may ever write to that folder.
+    bool normal_in_place(Report& r) {
+        in_place_ = true;
+        left_in_source_.clear();
+        r = Report();
+        r.source = o_.source;
+        return normal_again(r, false);
+    }
+
     bool normal(Report& r) {
         say_(base_.generator == "Ninja" ? "normal build" : "normal build with Make");
         make_room(base_);
         r.compiler = trim(split_lines(capture({cxx_, "--version"}) + "\n").front());
-        auto start = fs::last_write_time(work_ / marker);
-        if (!copies_) base_.ask_for_programs();
-        if (!configure(base_)) {
+        const Files before = copies_ ? Files() : files_in(source_, work_);
+        auto changes_source = [&] {
+            if (copies_) return false;
+            const Files after = files_in(source_, work_);
+            for (const auto& [file, state] : after) {
+                auto old = before.find(file);
+                if (old != before.end() && old->second == state) continue;
+                if (r.in_source.empty()) r.in_source = file.string();
+                // in a copy, a program that does not build must not be replaced by this one
+                if (is_compiled(start_of(source_ / file))) left_in_source_.push_back(file);
+            }
+            for (const auto& [file, state] : before)
+                if (r.in_source.empty() && after.count(file) == 0) r.in_source = file.string();
+            return r.wrote_into_source = !r.in_source.empty();
+        };
+        bool configured = false;
+        try {
+            configured = configure(base_);
+        } catch (const std::runtime_error&) {
+            if (in_place_) throw;  // it can't be copied, and can't do without
+        }
+        if (!configured && !in_place_) return normal_in_place(r);
+        if (!configured) {
             r.error = "The normal build does not configure. " + base_.why("configure") + "\nLog: " + base_.log("configure").string();
-            if (!r.in_source.empty()) r.error += "\nIt was tried in a copy of the source folder, because the project puts " + r.in_source + " into that folder.";
+            if (!r.in_source.empty()) r.error += "\nIt was tried in a copy of the source folder, because the project changes " + r.in_source + " in that folder.";
             return false;
         }
+        if (changes_source()) return normal_again(r, true);
         normal_db_ = commands_of(base_);
         // some projects name their compiler themselves
         if (std::string own = find_program(cxx_compiler_of(normal_db_)); !own.empty() && own != cxx_)
@@ -367,41 +426,43 @@ private:
             r.error = "Tests are registered in " + std::to_string(folders.size()) + " separate folders, such as " + folders[0].string() + " and " + folders[1].string() + ", and ctest can't see them from the top. Call enable_testing() in the top CMakeLists.txt, or check one of the folders if it is a project of its own.";
             return false;
         }
-        if (!copies_) {
-            // a build in the user's own folder would replace the programs that are there now
-            left_in_source_ = base_.will_write_into_source(work_);
-            if (!left_in_source_.empty()) {
-                r.in_source = left_in_source_.front().string();
-                return normal_in_copy(r);
-            }
+        std::vector<fs::path> elsewhere;
+        auto will_be_made = base_.will_write_into_source(copies_ ? base_.dir : work_, elsewhere);
+        if (!elsewhere.empty()) {
+            r.error = "The project puts " + elsewhere.front().string() + " outside of its folder. Every changed build would replace that, so nothing was built.";
+            return false;
         }
+        if (!copies_ && !will_be_made.empty()) {
+            r.in_source = will_be_made.front().string();
+            left_in_source_ = will_be_made;
+            return normal_again(r, true);
+        }
+        // what an earlier build of the user's has left must not stand in for something that does not build
+        for (const auto& file : will_be_made) fs::remove(base_.source / file);
+        add(left_in_source_, will_be_made);
         r.normal_incomplete = !base_.build();
         if (std::string log = r.normal_incomplete && base_.generator == "Ninja" ? base_.log_text("build") : ""; !ninja_gave_up(log).empty() && not_about_the_code(log).empty() && !find_program("make").empty()) {
             base_.generator = "Unix Makefiles";
             remove_logs();
             return normal(r);
         }
+        if (r.normal_incomplete && !in_place_ && !base_.late) return normal_in_place(r);
         r.normal_error = r.normal_incomplete ? base_.why("build") : "";
-        if (!copies_) {
-            // The next build would overwrite these, and the normal build would have the wrong programs from then on.
-            left_in_source_ = written_since(source_, start, work_);
-            if (!left_in_source_.empty()) {
-                r.in_source = left_in_source_.front().string();
-                return normal_in_copy(r);
-            }
-        }
+        if (changes_source()) return normal_again(r, true);
         made_ = base_.made();
         normal_incomplete_ = r.normal_incomplete;
         base_.read_needs();
         auto one = base_.run_tests({}, o_.test_timeout, o_.test_jobs);
         auto two = base_.run_tests({}, o_.test_timeout, o_.test_jobs);
+        if (changes_source()) return normal_again(r, true);
         if (one && two) r.baseline = split_baseline(*one, *two);
         if (one) r.not_built_tests = static_cast<size_t>(std::count_if(one->begin(), one->end(), [](const TestResult& t) { return t.outcome == Outcome::not_run && t.output.find("Unable to find ") != std::string::npos; }));
         limit_ = limit_for(r.baseline.slowest, o_.test_timeout);
+        if (r.baseline.steady.empty() && !in_place_ && one && !one->empty()) return normal_in_place(r);
         // Many tests look for their files in "..", because the build folder is usually made in the source folder.
         if (r.baseline.steady.empty() && !inside_ && one && std::any_of(one->begin(), one->end(), [](const TestResult& t) { return t.outcome == Outcome::failed; })) {
             inside_ = r.build_inside = true;
-            return normal_in_copy(r);
+            return normal_again(r, true);
         }
         if (r.baseline.steady.empty()) {
             r.error = one && !one->empty() ? "No test passes twice in the normal build, so there is nothing to compare." : "CTest found no tests in the normal build.";
@@ -680,7 +741,7 @@ private:
             x.configure_command = t.configure_command();
             x.build_command = t.build_command();
             if (!ok) {
-                x.error = t.why("configure");
+                x.error = copy_error_.empty() ? t.why("configure") : copy_error_;
                 gave_up(x, Status::not_configured, t.log("configure").string());
                 return x;
             }
@@ -807,13 +868,15 @@ private:
     const Progress& say_;
     fs::path work_;
     int lock_ = -1;  // on the marker, as long as the work folder is in use
-    std::string cc_, cxx_;
+    std::string cc_, cxx_, generator_;
     bool clang_ = false;
     bool normal_incomplete_ = false;
     std::set<fs::path> made_;  // what the normal build made, before its tests ran
     fs::path source_;
     std::vector<std::string> args_;  // for CMake, as the user gave them
-    bool copies_ = false;  // each build gets its own copy of the source
+    bool copies_ = true;  // each build gets its own copy of the source
+    mutable std::string copy_error_;  // of the last build to be configured
+    bool in_place_ = false;  // that did not work out, and the user's own folder is tried
     bool inside_ = false;  // and is done in a folder of that copy
     std::vector<fs::path> left_in_source_;  // programs that the project puts there
     Tree base_;

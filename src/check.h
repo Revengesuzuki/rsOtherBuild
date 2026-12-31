@@ -81,7 +81,9 @@ struct Report {
     std::string error;  // set when the normal build could not be used
     bool normal_incomplete = false;  // some files do not build in the normal build either
     std::string normal_error;
-    std::string in_source;  // a program that the project puts into its source folder, so every build got a copy of that
+    std::string in_source;  // a file that the project puts into its source folder, so every build got a copy of that
+    bool wrote_into_source = false;  // that only showed when the normal build or its tests had done it once
+    bool copied = true;  // each build had its own copy of the source folder
     bool build_inside = false;  // no test passed until the build folder was inside a copy of the source folder
     size_t not_built_tests = 0;  // tests whose program is missing in the normal build
     Baseline baseline;
@@ -90,7 +92,6 @@ struct Report {
 
     size_t findings() const;
     bool complete() const;
-    bool source_copied() const { return build_inside || !in_source.empty(); }
 };
 
 // Tells the reader about --target.

@@ -16,7 +16,9 @@ namespace rsob {
 
 std::vector<std::string> Tree::configure_command() const {
     std::vector<std::string> c = {"cmake", "-S", source.string(), "-B", dir.string(), "-G", generator,
-                                  "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON", "-DBUILD_TESTING=ON"};
+                                  "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON", "-DBUILD_TESTING=ON",
+                                  // or export(PACKAGE) would list our builds in the user's home folder, and other projects find them there
+                                  "-DCMAKE_EXPORT_NO_PACKAGE_REGISTRY=ON", "-DCMAKE_EXPORT_PACKAGE_REGISTRY=OFF"};
     std::string own_type;
     for (const auto& a : cmake_args)
         if (a.rfind("-DCMAKE_BUILD_TYPE", 0) == 0 && a.find('=') != a.npos) own_type = a.substr(a.find('=') + 1);
@@ -122,25 +124,25 @@ bool is_compiled(std::string_view content) { return content.substr(0, 4) == "\x7
 
 static bool not_source(const fs::path& folder, const fs::path& except) {
     std::error_code ec;
-    return fs::equivalent(folder, except, ec) || fs::exists(folder / "CMakeCache.txt", ec);
+    return fs::equivalent(folder, except, ec) || fs::exists(folder / "CMakeCache.txt", ec) || fs::exists(folder / ".rsotherbuild", ec);
 }
 
-std::vector<fs::path> written_since(const fs::path& folder, fs::file_time_type start, const fs::path& except) {
-    std::vector<fs::path> out;
+Files files_in(const fs::path& folder, const fs::path& except) {
+    static const std::set<std::string> kept_by_tools = {".git", ".cache", "__pycache__"};
+    Files out;
     std::error_code ec;
     for (fs::recursive_directory_iterator it(folder, fs::directory_options::skip_permission_denied, ec), end; it != end; it.increment(ec)) {
         if (ec) break;
-        if (it->is_symlink(ec)) continue;
-        if (it->is_directory(ec)) {
-            if (it->path().filename() == ".git" || not_source(it->path(), except)) it.disable_recursion_pending();
-            continue;
+        if (it->is_symlink(ec)) {
+            out[it->path().lexically_relative(folder)] = {fs::read_symlink(it->path(), ec).string(), {}};
+        } else if (it->is_directory(ec)) {
+            if (kept_by_tools.count(it->path().filename().string()) > 0 || not_source(it->path(), except)) it.disable_recursion_pending();
+        } else if (it->is_regular_file(ec)) {
+            const auto size = it->file_size(ec);
+            const auto date = it->last_write_time(ec);
+            out[it->path().lexically_relative(folder)] = {std::to_string(size), date};
         }
-        if (!it->is_regular_file(ec) || it->last_write_time(ec) < start) continue;
-        char head[8] = {};
-        std::ifstream(it->path(), std::ios::binary).read(head, sizeof head);
-        if (is_compiled({head, sizeof head})) out.push_back(it->path().lexically_relative(folder));
     }
-    std::sort(out.begin(), out.end());
     return out;
 }
 
@@ -189,6 +191,19 @@ static bool climbs_out(const fs::path& folder, const fs::path& target) {
     return false;
 }
 
+// The file that a line of a makefile has a rule for. Empty if there is none.
+static std::string make_target(const std::string& line) {
+    std::string out;
+    if (line.empty() || line[0] == '\t' || line[0] == '#') return out;
+    for (size_t i = 0; i < line.size(); ++i) {
+        const char next = i + 1 < line.size() ? line[i + 1] : '\0';
+        if (line[i] == ':') return trim(out);
+        if ((line[i] == '\\' && (next == ' ' || next == '#' || next == ':')) || (line[i] == '$' && next == '$')) ++i;
+        out += line[i];
+    }
+    return {};
+}
+
 void Tree::ask_for_programs() const {
     if (generator == "Ninja") return;
     const fs::path query = dir / ".cmake/api/v1/query";
@@ -196,18 +211,20 @@ void Tree::ask_for_programs() const {
     std::ofstream(query / "codemodel-v2");
 }
 
-std::vector<fs::path> Tree::will_write_into_source(const fs::path& except) const {
+std::vector<fs::path> Tree::will_write_into_source(const fs::path& except, std::vector<fs::path>& elsewhere) const {
     std::vector<fs::path> out;
-    const fs::path real = fs::canonical(source), real_except = fs::weakly_canonical(except);
-    auto look_at = [&](const std::string& written, bool program) {
+    const fs::path real = fs::canonical(source), real_except = fs::weakly_canonical(except), real_root = fs::canonical(root);
+    auto look_at = [&](const std::string& written) {
         std::error_code ec;
         const fs::path file = fs::weakly_canonical(dir / written, ec);
-        if (!ec && inside(file, real) && !inside(file, real_except) && (program || fs::exists(file, ec))) out.push_back(file.lexically_relative(real));
+        if (ec || inside(file, real_except)) return;
+        if (inside(file, real)) out.push_back(file.lexically_relative(real));
+        else if (!inside(file, real_root)) elsewhere.push_back(file);
     };
     if (generator == "Ninja") {
         for (const auto& line : split_lines(capture({"ninja", "-C", dir.string(), "-t", "targets", "all"}))) {
             size_t colon = line.rfind(": ");
-            if (colon != line.npos && line.compare(colon, line.npos, ": phony") != 0) look_at(line.substr(0, colon), line.find("_LINKER__", colon) != line.npos);
+            if (colon != line.npos && line.compare(colon, line.npos, ": phony") != 0) look_at(line.substr(0, colon));
         }
     } else {
         std::error_code ec;
@@ -216,12 +233,16 @@ std::vector<fs::path> Tree::will_write_into_source(const fs::path& except) const
             try {
                 const Json target = Json::parse(read_file(e.path()));
                 if (target["type"].string == "OBJECT_LIBRARY") continue;
-                for (const Json& a : target["artifacts"].array) look_at(a["path"].string, true);
+                for (const Json& a : target["artifacts"].array) look_at(a["path"].string);
             } catch (const std::runtime_error&) {
                 continue;
             }
         }
         fs::remove_all(dir / ".cmake", ec);  // the other builds have none
+        for (fs::recursive_directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec))
+            if (it->path().filename() == "build.make")
+                for (const auto& line : split_lines(read_file(it->path())))
+                    if (const std::string made = make_target(line); !made.empty()) look_at(made);
     }
     std::sort(out.begin(), out.end());
     return out;
@@ -341,7 +362,9 @@ std::optional<std::vector<TestResult>> Tree::run_tests(const Env& env, double ti
     c.push_back("--output-junit");
     c.push_back(xml.string());
     // ctest applies the limit per test; its own exit code only says that something failed
-    run({c, env, {}, log("test"), 0});
+    // It also keeps in memory what a test prints, and needs five times as much for a moment when the test is over.
+    // One that never stops printing would use up all there is.
+    run({c, env, {}, log("test"), 0, std::min(size_t{512} << 20, total_memory() / 16)});
     std::string text = read_file(xml);
     if (text.empty()) return std::nullopt;
     try {

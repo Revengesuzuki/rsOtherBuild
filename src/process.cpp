@@ -17,6 +17,7 @@ namespace rsob {
 namespace {
 
 volatile sig_atomic_t g_child = 0;
+char g_temp[4][32] = {};  // names of the temporary files there are now
 
 // Ninja starts each step in a process group of its own and stops them all if it is asked to end. So the group
 // of `pid` is asked first, and killed if it is still there after three seconds. Also runs in a signal handler.
@@ -31,8 +32,26 @@ void stop_group(pid_t pid) {
     kill(-pid, SIGKILL);
 }
 
+// Memory that a process has in use, in bytes.
+size_t memory_of(pid_t pid) {
+    size_t all = 0, resident = 0;
+    std::ifstream("/proc/" + std::to_string(pid) + "/statm") >> all >> resident;
+    return resident * static_cast<size_t>(sysconf(_SC_PAGESIZE));
+}
+
+// Kills the other processes in the group of `leader`.
+void kill_followers(pid_t leader) {
+    std::error_code ec;
+    for (std::filesystem::directory_iterator it("/proc", ec), end; !ec && it != end; it.increment(ec)) {
+        const pid_t pid = std::atoi(it->path().filename().c_str());
+        if (pid > 0 && pid != leader && getpgid(pid) == leader) kill(pid, SIGKILL);
+    }
+}
+
 void on_signal(int sig) {
     if (g_child > 0) stop_group(static_cast<pid_t>(g_child));
+    for (const auto& name : g_temp)
+        if (name[0] != '\0') unlink(name);
     _exit(128 + sig);
 }
 
@@ -45,10 +64,24 @@ std::vector<char*> pointers(std::vector<std::string>& v) {
 
 }  // namespace
 
+TempFile::TempFile() : slot_(0) {
+    while (slot_ + 1 < std::size(g_temp) && g_temp[slot_][0] != '\0') ++slot_;
+    std::strcpy(g_temp[slot_], "/tmp/rsotherbuild-XXXXXX");
+    if (const int fd = mkstemp(g_temp[slot_]); fd >= 0) close(fd);
+    else g_temp[slot_][0] = '\0';
+}
+
+TempFile::~TempFile() {
+    if (g_temp[slot_][0] != '\0') unlink(g_temp[slot_]);
+    g_temp[slot_][0] = '\0';
+}
+
+std::string TempFile::path() const { return g_temp[slot_]; }
+
 void install_signal_handlers() {
     struct sigaction a {};
     a.sa_handler = on_signal;
-    for (int s : {SIGINT, SIGTERM, SIGHUP}) {
+    for (int s : {SIGINT, SIGTERM, SIGHUP, SIGQUIT}) {
         struct sigaction old {};
         // nohup asks to ignore SIGHUP, and that has to last
         if (sigaction(s, nullptr, &old) == 0 && old.sa_handler != SIG_IGN) sigaction(s, &a, nullptr);
@@ -81,7 +114,7 @@ Exit run(const Command& c) {
         dup2(out, 1);
         dup2(out, 2);
         if (!cwd.empty() && chdir(cwd.c_str()) != 0) _exit(127);
-        for (int s : {SIGINT, SIGTERM, SIGHUP}) signal(s, SIG_DFL);
+        for (int s : {SIGINT, SIGTERM, SIGHUP, SIGQUIT}) signal(s, SIG_DFL);
         execvpe(args[0], args.data(), envp.data());
         _exit(127);
     }
@@ -90,20 +123,33 @@ Exit run(const Command& c) {
 
     using clock = std::chrono::steady_clock;
     auto end = clock::now() + std::chrono::duration_cast<clock::duration>(std::chrono::duration<double>(c.timeout));
+    const bool look = c.timeout > 0 || c.most_memory > 0;  // from time to time, and not only at the end
+    bool killed = false;
     Exit r;
     int status = 0;
     auto nap = std::chrono::milliseconds(1);
     while (true) {
         // the child is left as a zombie at first, so that its number can't go to a process that is not ours
         siginfo_t done {};
-        const int w = waitid(P_PID, static_cast<id_t>(pid), &done, WEXITED | WNOWAIT | (c.timeout > 0 ? WNOHANG : 0));
+        const int w = waitid(P_PID, static_cast<id_t>(pid), &done, WEXITED | WNOWAIT | (look ? WNOHANG : 0));
         if (w == 0 && done.si_pid == pid) break;
         if (w < 0 && errno != EINTR) break;
         if (c.timeout > 0 && clock::now() > end) {
             r.timed_out = true;
             break;
         }
-        if (c.timeout > 0) std::this_thread::sleep_for(nap);
+        if (c.most_memory > 0) {
+            const size_t memory = memory_of(pid);
+            if (memory < c.most_memory) killed = false;
+            else if (!killed) {
+                kill_followers(pid);
+                killed = true;
+            } else if (memory > 6 * c.most_memory) {
+                stop_group(pid);
+                break;
+            }
+        }
+        if (look) std::this_thread::sleep_for(nap);
         if (nap < std::chrono::milliseconds(50)) nap *= 2;
     }
     if (r.timed_out) stop_group(pid);
@@ -114,15 +160,12 @@ Exit run(const Command& c) {
     return r;
 }
 
+size_t total_memory() { return static_cast<size_t>(sysconf(_SC_PHYS_PAGES)) * static_cast<size_t>(sysconf(_SC_PAGESIZE)); }
+
 std::string capture(const std::vector<std::string>& argv) {
-    char name[] = "/tmp/rsotherbuild-XXXXXX";
-    int fd = mkstemp(name);
-    if (fd < 0) return {};
-    close(fd);
-    Exit e = run({argv, {}, {}, name, 60});
-    std::string out = e.ok() ? read_file(name) : std::string();
-    unlink(name);
-    return out;
+    const TempFile file;
+    if (file.path().empty()) return {};
+    return run({argv, {}, {}, file.path(), 60}).ok() ? read_file(file.path()) : std::string();
 }
 
 void drop_relative_path_entries() {
@@ -152,10 +195,14 @@ std::string find_program(const std::string& name) {
 }
 
 std::string read_file(const std::filesystem::path& p) {
+    // in pieces, because files in /proc have no size, and without a second copy, because logs can be large
+    std::string out;
+    std::error_code ec;
+    if (const auto size = std::filesystem::file_size(p, ec); !ec) out.reserve(size);
     std::ifstream in(p, std::ios::binary);
-    std::ostringstream s;
-    s << in.rdbuf();
-    return s.str();
+    char piece[65536];
+    while (in.read(piece, sizeof piece), in.gcount() > 0) out.append(piece, static_cast<size_t>(in.gcount()));
+    return out;
 }
 
 }  // namespace rsob

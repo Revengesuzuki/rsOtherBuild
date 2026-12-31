@@ -66,7 +66,7 @@ std::string result_line(const SettingResult& s) {
     if (size_t same = static_cast<size_t>(s.ran) - s.doubtful.size() - s.not_repeated.size(); s.findings.empty() && same > 0) p.push_back("no difference in " + count(same, "test", "tests"));
     if (slow) p.push_back(count(slow, "slow test", "slow tests") + " ran out of time");
     if (unsteady) p.push_back(count(unsteady, "unsteady test", "unsteady tests"));
-    if (killed) p.push_back(count(killed, "test was", "tests were") + " killed by the system, which happens when memory runs out");
+    if (killed) p.push_back(count(killed, "test was", "tests were") + " killed, by the system because memory ran out, or by rsotherbuild because it printed too much");
     if (not_started) p.push_back(count(not_started, "test", "tests") + " could not start, because a shared library was not found");
     if (missing) p.push_back(count(missing, "test fails", "tests fail") + " where parts of the build are missing");
     if (!s.not_repeated.empty()) p.push_back(std::to_string(s.not_repeated.size()) + " more failed and were not repeated");
@@ -84,6 +84,12 @@ std::string result_line(const SettingResult& s) {
     return join(p, "; ");
 }
 
+// A name can hold a line break, and the rest of it would look like a line of the report.
+std::string one_line(std::string s) {
+    std::replace(s.begin(), s.end(), '\n', ' ');
+    return s;
+}
+
 std::string normal_line(const Report& r) {
     const Baseline& b = r.baseline;
     std::string s = "Normal build with " + r.compiler + ": " + count(b.steady.size(), "test passes", "tests pass") + " twice";
@@ -95,6 +101,8 @@ std::string normal_line(const Report& r) {
 
 std::string in_source_line(const Report& r) {
     if (r.build_inside) return "No test passes in a build folder outside of the source folder, so each build has its own copy of the source folder and is done inside it.";
+    if (!r.copied) return "The project could not be built in a copy of its folder, so it was built where it is.";
+    if (r.wrote_into_source) return "The project changes " + r.in_source + " in its source folder. That happened once in your folder and could not be told before. After that, each build had its own copy of the folder.";
     return "The project puts " + r.in_source + " into its source folder, so each build has its own copy of that folder.";
 }
 
@@ -165,9 +173,9 @@ std::string text_report(const Report& r) {
     // names of tests and the like come from the project and may hold control characters
     if (!r.error.empty()) return printable(r.error) + "\n";
     std::string out = normal_line(r) + "\n";
-    for (const auto& t : r.baseline.unsteady) out += "  unsteady, left out: " + t + "\n";
+    for (const auto& t : r.baseline.unsteady) out += "  unsteady, left out: " + one_line(t) + "\n";
     if (r.normal_incomplete) out += "  it had build errors: " + r.normal_error + "\n";
-    if (r.source_copied()) out += "  " + in_source_line(r) + "\n";
+    if (!r.copied || r.build_inside || !r.in_source.empty()) out += "  " + in_source_line(r) + "\n";
     if (r.not_built_tests > 0) out += "  " + not_built_hint(r.not_built_tests) + "\n";
     out += "\n";
     size_t w = 0;
@@ -176,7 +184,7 @@ std::string text_report(const Report& r) {
     if (std::string t = shared_build(r); !t.empty()) out += "\n" + t + "\n";
     for (const auto& s : r.settings) {
         for (const auto& f : s.findings) {
-            out += "\n" + f.test + " " + kind_name(f.kind) + " with " + s.setting.name + "\n" + indent(finding_detail(f, s.setting.name), "  ");
+            out += "\n" + one_line(f.test) + " " + kind_name(f.kind) + " with " + s.setting.name + "\n" + indent(finding_detail(f, s.setting.name), "  ");
             if (!f.output.empty()) out += std::string(f.kind == Kind::no_build ? "  the first error:\n" : "  end of its output:\n") + indent(f.output, "    ");
             out += "  run it again: " + shell_join(f.command) + "\n";
         }
@@ -184,9 +192,9 @@ std::string text_report(const Report& r) {
             if (!s.note.empty()) out += "  " + s.setting.name + ": " + s.note + "\n";
             out += "  what was changed: " + change(s) + "\n";
         }
-        for (const auto& f : s.doubtful) out += "\n" + f.test + " is " + kind_name(f.kind) + " with " + s.setting.name + ", not counted\n" + indent(finding_detail(f, s.setting.name), "  ");
-        if (!s.passes_only_here.empty()) out += "\n" + join(s.passes_only_here, ", ") + (s.passes_only_here.size() == 1 ? " fails in the normal build and passes with " : " fail in the normal build and pass with ") + s.setting.name + "\n  what was changed: " + change(s) + "\n";
-        if (!s.not_repeated.empty()) out += "\n" + s.setting.name + ", failed once and not repeated: " + join(s.not_repeated, ", ") + "\n";
+        for (const auto& f : s.doubtful) out += "\n" + one_line(f.test) + " is " + kind_name(f.kind) + " with " + s.setting.name + ", not counted\n" + indent(finding_detail(f, s.setting.name), "  ");
+        if (!s.passes_only_here.empty()) out += "\n" + one_line(join(s.passes_only_here, ", ")) + (s.passes_only_here.size() == 1 ? " fails in the normal build and passes with " : " fail in the normal build and pass with ") + s.setting.name + "\n  what was changed: " + change(s) + "\n";
+        if (!s.not_repeated.empty()) out += "\n" + s.setting.name + ", failed once and not repeated: " + one_line(join(s.not_repeated, ", ")) + "\n";
     }
     return printable(out + "\n" + summary(r) + "\n");
 }
@@ -194,7 +202,7 @@ std::string text_report(const Report& r) {
 std::string markdown_report(const Report& r) {
     std::string out = "## rsOtherBuild\n\n";
     if (!r.error.empty()) return printable(out + plain(r.error) + "\n");
-    out += plain(summary(r)) + " " + plain(normal_line(r)) + (r.source_copied() ? " " + plain(in_source_line(r)) : "") + "\n\n| Setting | Result |\n|---|---|\n";
+    out += plain(summary(r)) + " " + plain(normal_line(r)) + (!r.copied || r.build_inside || !r.in_source.empty() ? " " + plain(in_source_line(r)) : "") + "\n\n| Setting | Result |\n|---|---|\n";
     for (const auto& s : r.settings) out += "| `" + s.setting.name + "` | " + plain(result_line(s)) + " |\n";
     if (std::string t = shared_build(r); !t.empty()) out += "\n" + plain(t) + "\n";
     for (const auto& s : r.settings)
@@ -215,7 +223,7 @@ std::string json_report(const Report& r) {
     if (!r.error.empty()) return out + ",\n  \"error\": " + json_quote(r.error) + "\n}\n";
     std::vector<std::string> steady;
     for (const auto& t : r.baseline.steady) steady.push_back(t.name);
-    out += ",\n  \"complete\": " + std::string(r.complete() ? "true" : "false") + ",\n  \"findings\": " + std::to_string(r.findings()) + ",\n  \"source_copied\": " + (r.source_copied() ? "true" : "false");
+    out += ",\n  \"complete\": " + std::string(r.complete() ? "true" : "false") + ",\n  \"findings\": " + std::to_string(r.findings()) + ",\n  \"source_copied\": " + (r.copied ? "true" : "false");
     out += ",\n  \"normal\": {\"compiler\": " + json_quote(r.compiler) + ", \"passing\": " + strings(steady) + ", \"failing\": " + strings(r.baseline.failing) + ", \"unsteady\": " + strings(r.baseline.unsteady) +
            ", \"not_run\": " + strings(r.baseline.not_run) + ", \"build_error\": " + json_quote(r.normal_error) + ", \"seconds\": " + std::to_string(r.normal_seconds) + "},\n  \"settings\": [";
     for (size_t i = 0; i < r.settings.size(); ++i) {

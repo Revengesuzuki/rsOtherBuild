@@ -1,7 +1,5 @@
 #include "compile_db.h"
 
-#include <unistd.h>
-
 #include <algorithm>
 #include <cstdlib>
 #include <fstream>
@@ -126,15 +124,12 @@ std::optional<bool> ask_compiler_to_fuse(const std::string& compiler, const std:
     argv.insert(argv.end(), {"-w", "-S", "-o", "-", "-x", c_language ? "c" : "c++"});
     auto it = known.find(argv);
     if (it != known.end()) return it->second;
-    char name[] = "/tmp/rsotherbuild-XXXXXX";
-    int fd = mkstemp(name);
-    if (fd < 0) return std::nullopt;
-    close(fd);
-    std::ofstream(name) << "double calculate(double a, double b, double c) { return a * b + c; }\n";
+    const TempFile source;
+    if (source.path().empty()) return std::nullopt;
+    std::ofstream(source.path()) << "double calculate(double a, double b, double c) { return a * b + c; }\n";
     auto command = argv;
-    command.push_back(name);
+    command.push_back(source.path());
     std::string assembly = capture(command);
-    unlink(name);
     std::optional<bool> fuses;
     if (assembly.find("calculate") != std::string::npos) fuses = assembly.find("fmadd") != std::string::npos;
     return known[argv] = fuses;
