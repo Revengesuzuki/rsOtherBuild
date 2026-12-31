@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.8.0 (not released yet)
+## 0.8.0
 
 - A test that fails where part of the build is missing could still be a false finding: a failed build step had left a file behind that was there but not right. Such files now count as missing.
 - Settings also reach projects that overwrite `CMAKE_CXX_FLAGS` and choose their own build type. Before, four of the seven were "not applied" there.

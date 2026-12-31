@@ -46,7 +46,7 @@ You need CMake 3.21 or newer, and GCC or Clang for your project. Two settings ne
 sudo apt install cmake g++ clang lld
 ```
 
-It was tested with GCC 13, Clang 18.1, LLD 18 and CMake 3.28 and 3.31 on Ubuntu 24.04. On ARM the test suite of version 0.7.0 passes on a GitHub runner, and three real projects were checked under emulation. What came after version 0.7.0 has only run on ARM under emulation.
+It was tested with GCC 13, Clang 18.1, LLD 18 and CMake 3.28 and 3.31 on Ubuntu 24.04. On ARM the full test suite passes on a GitHub runner, and three real projects were checked under emulation.
 
 ## Install and run
 
@@ -55,8 +55,8 @@ It was tested with GCC 13, Clang 18.1, LLD 18 and CMake 3.28 and 3.31 on Ubuntu 
 Each [release](https://github.com/Revengesuzuki/rsOtherBuild/releases) has an archive for x86-64 and one for ARM. The program inside is a single file with no libraries to install:
 
 ```sh
-tar xzf rsotherbuild-0.7.0-linux-x86_64.tar.gz
-./rsotherbuild-0.7.0-linux-x86_64/bin/rsotherbuild path/to/project
+tar xzf rsotherbuild-0.8.0-linux-x86_64.tar.gz
+./rsotherbuild-0.8.0-linux-x86_64/bin/rsotherbuild path/to/project
 ```
 
 To build it yourself you need a C++20 compiler:
@@ -170,7 +170,7 @@ A difference is not always a bug in your program. The test itself may be too str
 runs-on: ubuntu-24.04  # or ubuntu-24.04-arm
 steps:
   - uses: actions/checkout@v5
-  - uses: Revengesuzuki/rsOtherBuild@v0.7.0
+  - uses: Revengesuzuki/rsOtherBuild@v0.8.0
     with:
       cmake-args: |
         -DMYLIB_TESTS=ON
@@ -198,9 +198,9 @@ What it misses was tried on two lists of projects that had once fixed a mistake 
 
 What it reports for no reason was tried on projects picked by a fixed rule. In the first 12, version 0.5.0 reported 21 differences. 20 were false and had one cause, a program that LLD could not link. The cause of the last one was not found. In the next 13, version 0.6.0 reported two. One was a mistake with the sign of `char`, the other was false, because a program did not find its library. Neither of these two known causes is counted any more.
 
-Ten more projects put their programs into their source folder. Version 0.7.0 reported one difference there, again a mistake with the sign of `char`. A mistake planted in all ten was missed in two of them for reasons that are fixed on `main` and come with version 0.8.0.
+Ten more projects put their programs into their source folder. Version 0.7.0 reported one difference there, again a mistake with the sign of `char`. A mistake planted in all ten was missed in two of them for reasons that are fixed in version 0.8.0.
 
-The code on `main` was then tried on 13 projects from GitHub, most of them with compiler flags of their own. It reported one difference, a settings object with members nobody had set. A planted mistake was reported by every test that could show it. Three more projects could not be checked for reasons that lay in the tool, and can be now.
+Before its release, version 0.8.0 was tried on 13 projects from GitHub, most of them with compiler flags of their own. It reported one difference, a settings object with members nobody had set. A planted mistake was reported by every test that could show it. Three more projects could not be checked for reasons that lay in the tool, and can be now.
 
 [PLAN.md](PLAN.md) has the details of these trials and the measurements behind the choices made here.
 

@@ -536,7 +536,7 @@ Compilers were asked, not only their manuals. On 64-bit ARM Linux with GCC 13 an
 
 On 26 December 2026 all 23 tests passed on ARM twice: in an Ubuntu 24.04 system under QEMU, and on GitHub's `ubuntu-24.04-arm` runner, where the action also found all seven planted mistakes. Three of the 23 projects were run under QEMU as well, 91 tests in all, and none differed.
 
-On 31 December 2026 the 45 tests of what will be version 0.8.0 ran on ARM under emulation only: QEMU ran the programs of an Ubuntu 24.04 system for ARM one by one, on an x86-64 machine. 44 passed. `build_timeout` failed, because the build it wants to be done in 8 seconds took longer while another test ran beside it. It passed alone. The time limit of the tests was raised from 10 to 50 minutes for this. This version has not run on a real ARM machine yet.
+On 31 December 2026 the 45 tests of what will be version 0.8.0 ran on ARM under emulation only: QEMU ran the programs of an Ubuntu 24.04 system for ARM one by one, on an x86-64 machine. 44 passed. `build_timeout` failed, because the build it wants to be done in 8 seconds took longer while another test ran beside it. It passed alone. The time limit of the tests was raised from 10 to 50 minutes for this. Later that day the 47 tests of version 0.8.0 passed on GitHub's x86-64 and ARM runners.
 
 ## macOS
 
@@ -558,7 +558,7 @@ Two of the six settings of version 0.2.0 have no known way there and there is no
 - `--fast` is not the default, because two settings in one build could cancel each other out.
 - The release program is linked statically. Whether `dirty-heap` works is therefore tried with a small program built by the project's compiler, since the tool's own C library may be another one.
 - The action builds the tool from source. It takes seconds and always matches the version that was asked for.
-- ARM runs in CI only when started by hand, to save minutes.
+- CI runs on x86-64 and ARM for every change of the code. Until 31 December 2026 ARM was only started by hand.
 - Flags go through `CMAKE_C_FLAGS` and `CMAKE_CXX_FLAGS`, so that the project's own compiler checks see them. If the project overwrites those variables, the per-configuration variables are tried.
 - The default build is `-O2` without `NDEBUG`, so that tests built on `assert` still check something.
 - When `fused-math` fails, a control build with the same CPU flags but no fusing decides which of the two is to blame.
