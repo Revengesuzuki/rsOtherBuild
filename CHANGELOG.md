@@ -1,6 +1,6 @@
 # Changelog
 
-## Next version (not released yet)
+## 0.8.1
 
 - A second run in a work folder that is in use stops at once. Before, it deleted the builds of the first one.
 - Where each build has its own copy of the source folder, links of the project that lead into that folder now lead into the copy. Before, such builds could overwrite each other's programs in the project itself. Links that lead out of the folder go on working.

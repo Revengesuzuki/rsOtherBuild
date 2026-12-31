@@ -55,8 +55,8 @@ It was tested with GCC 13, Clang 18.1, LLD 18 and CMake 3.28 and 3.31 on Ubuntu 
 Each [release](https://github.com/Revengesuzuki/rsOtherBuild/releases) has an archive for x86-64 and one for ARM. The program inside is a single file with no libraries to install:
 
 ```sh
-tar xzf rsotherbuild-0.8.0-linux-x86_64.tar.gz
-./rsotherbuild-0.8.0-linux-x86_64/bin/rsotherbuild path/to/project
+tar xzf rsotherbuild-0.8.1-linux-x86_64.tar.gz
+./rsotherbuild-0.8.1-linux-x86_64/bin/rsotherbuild path/to/project
 ```
 
 To build it yourself you need a C++20 compiler:
@@ -170,7 +170,7 @@ A difference is not always a bug in your program. The test itself may be too str
 runs-on: ubuntu-24.04  # or ubuntu-24.04-arm
 steps:
   - uses: actions/checkout@v5
-  - uses: Revengesuzuki/rsOtherBuild@v0.8.0
+  - uses: Revengesuzuki/rsOtherBuild@v0.8.1
     with:
       cmake-args: |
         -DMYLIB_TESTS=ON
