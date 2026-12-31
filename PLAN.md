@@ -581,6 +581,8 @@ The third round followed at once and found two more, so it does not count:
 
 It tried 17 unusual names for the project folder, about 50 command lines with wrong or extreme values, and runs that were stopped in the middle. If the tool itself is killed with SIGKILL, what it has started runs on, and a new run in the same work folder can mix with it. That was left as it is.
 
+The fourth round copied 79,000 made-up projects with random links and compared where each link leads. A few still led back into the project, always over a second link or a folder that does not exist. Such paths are now followed step by step, and none of the 79,000 fails any more. A link that can't lead anywhere, whatever is built, is left out of the copy. 1,500 of these projects are part of the unit tests. So this round does not count either.
+
 Two ways remain in which a run can change the source folder, and the README names both: the project's own CMake files and tests, and with Make a custom command that writes there.
 
 ## ARM
