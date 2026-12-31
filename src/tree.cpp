@@ -144,6 +144,41 @@ std::vector<fs::path> written_since(const fs::path& folder, fs::file_time_type s
     return out;
 }
 
+static bool inside(const fs::path& p, const fs::path& folder) { return std::mismatch(folder.begin(), folder.end(), p.begin(), p.end()).first == folder.end(); }
+
+// Follows the links in an absolute path, like fs::weakly_canonical, but also the ones that lead to something
+// that is not there yet. Empty if the path can't lead anywhere, as with a circle or a ".." behind a file.
+static fs::path follow(const fs::path& path) {
+    std::vector<fs::path> open(path.begin(), path.end());
+    std::reverse(open.begin(), open.end());
+    fs::path at = "/";
+    bool missing = false;
+    for (int links = 0; !open.empty();) {
+        const fs::path part = open.back();
+        open.pop_back();
+        if (part.empty() || part == ".") continue;
+        if (part == "/") { at = part; continue; }
+        if (part == "..") {
+            if (missing) return {};
+            at = at.parent_path();
+            continue;
+        }
+        std::error_code ec;
+        const auto type = missing ? fs::file_type::not_found : fs::symlink_status(at / part, ec).type();
+        if (type == fs::file_type::symlink) {
+            if (++links > 40) return {};
+            const fs::path target = fs::read_symlink(at / part, ec);
+            const std::vector<fs::path> parts(target.begin(), target.end());
+            open.insert(open.end(), parts.rbegin(), parts.rend());
+            continue;
+        }
+        missing = type == fs::file_type::not_found;
+        if (!missing && type != fs::file_type::directory && !open.empty()) return {};
+        at /= part;
+    }
+    return at;
+}
+
 // True if a relative link in `folder`, a folder below some top one, goes up past that top.
 static bool climbs_out(const fs::path& folder, const fs::path& target) {
     long depth = std::distance(folder.begin(), folder.end());
@@ -164,7 +199,6 @@ void Tree::ask_for_programs() const {
 std::vector<fs::path> Tree::will_write_into_source(const fs::path& except) const {
     std::vector<fs::path> out;
     const fs::path real = fs::canonical(source), real_except = fs::weakly_canonical(except);
-    auto inside = [](const fs::path& p, const fs::path& folder) { return std::mismatch(folder.begin(), folder.end(), p.begin(), p.end()).first == folder.end(); };
     auto look_at = [&](const std::string& written, bool program) {
         std::error_code ec;
         const fs::path file = fs::weakly_canonical(dir / written, ec);
@@ -204,12 +238,11 @@ void copy_source(const fs::path& from, const fs::path& to, const fs::path& excep
             if (it->is_symlink()) {
                 // A link into the project has to lead into the copy, and one that leads out has to go on working.
                 fs::path target = fs::read_symlink(it->path());
-                if (target.is_absolute() || climbs_out(below.parent_path(), target)) {
-                    std::error_code ec;
-                    const fs::path full = fs::weakly_canonical(real / below.parent_path() / target, ec);
-                    // links that go in a circle stay as they are
-                    if (!ec) target = std::mismatch(real.begin(), real.end(), full.begin(), full.end()).first == real.end() ? (to / full.lexically_relative(real)).lexically_normal() : full;
-                }
+                const fs::path folder = real / below.parent_path(), way = (folder / target).parent_path(), full = follow(folder / target);
+                if (full.empty()) continue;
+                // A relative link that stays inside, and does not go over another link, is right in the copy as it is.
+                if (target.is_absolute() || climbs_out(below.parent_path(), target) || follow(way) != (way.lexically_normal() / "").parent_path())
+                    target = !inside(full, real) ? full : full == real ? to : to / full.lexically_relative(real);
                 fs::create_symlink(target, to / below);
                 continue;
             }
