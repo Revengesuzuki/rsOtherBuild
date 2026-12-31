@@ -34,9 +34,13 @@ std::vector<char*> pointers(std::vector<std::string>& v) {
 void install_signal_handlers() {
     struct sigaction a {};
     a.sa_handler = on_signal;
-    sigaction(SIGINT, &a, nullptr);
-    sigaction(SIGTERM, &a, nullptr);
-    sigaction(SIGHUP, &a, nullptr);
+    for (int s : {SIGINT, SIGTERM, SIGHUP}) {
+        struct sigaction old {};
+        // nohup asks to ignore SIGHUP, and that has to last
+        if (sigaction(s, nullptr, &old) == 0 && old.sa_handler != SIG_IGN) sigaction(s, &a, nullptr);
+    }
+    // where a parent process ignores this one, the exit codes of our own children are lost
+    signal(SIGCHLD, SIG_DFL);
 }
 
 Exit run(const Command& c) {
@@ -78,7 +82,7 @@ Exit run(const Command& c) {
     while (true) {
         pid_t w = waitpid(pid, &status, c.timeout > 0 ? WNOHANG : 0);
         if (w == pid) break;
-        if (w < 0 && errno != EINTR) break;
+        if (w < 0 && errno != EINTR) { status = 127 << 8; break; }
         if (c.timeout > 0 && clock::now() > end) {
             r.timed_out = true;
             kill(-pid, SIGKILL);

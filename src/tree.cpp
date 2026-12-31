@@ -144,31 +144,85 @@ std::vector<fs::path> written_since(const fs::path& folder, fs::file_time_type s
     return out;
 }
 
-void copy_source(const fs::path& from, const fs::path& to, const fs::path& except, const std::vector<fs::path>& without) {
-    fs::create_directories(to);
-    for (fs::recursive_directory_iterator it(from), end; it != end; ++it) {
-        fs::path below = it->path().lexically_relative(from);
-        if (it->is_symlink()) {
-            // A link into the project has to lead into the copy, and one that leads out has to go on working.
-            fs::path target = fs::read_symlink(it->path());
-            auto inside = [](const fs::path& p, const fs::path& folder) { return std::mismatch(folder.begin(), folder.end(), p.begin(), p.end()).first == folder.end(); };
-            const fs::path real = fs::canonical(from), full = (it->path().parent_path() / target).lexically_normal();
-            if (target.is_absolute()) {
-                for (const fs::path& top : {from, real})
-                    if (inside(target.lexically_normal(), top)) { target = (to / target.lexically_normal().lexically_relative(top)).lexically_normal(); break; }
-            } else if (!inside(full, from)) {
-                target = full;
+// True if a relative link in `folder`, a folder below some top one, goes up past that top.
+static bool climbs_out(const fs::path& folder, const fs::path& target) {
+    long depth = std::distance(folder.begin(), folder.end());
+    for (const auto& part : target) {
+        if (part == "..") { if (--depth < 0) return true; }
+        else if (part != "." && !part.empty()) ++depth;
+    }
+    return false;
+}
+
+void Tree::ask_for_programs() const {
+    if (generator == "Ninja") return;
+    const fs::path query = dir / ".cmake/api/v1/query";
+    fs::create_directories(query);
+    std::ofstream(query / "codemodel-v2");
+}
+
+std::vector<fs::path> Tree::will_write_into_source(const fs::path& except) const {
+    std::vector<fs::path> out;
+    const fs::path real = fs::canonical(source), real_except = fs::weakly_canonical(except);
+    auto inside = [](const fs::path& p, const fs::path& folder) { return std::mismatch(folder.begin(), folder.end(), p.begin(), p.end()).first == folder.end(); };
+    auto look_at = [&](const std::string& written, bool program) {
+        std::error_code ec;
+        const fs::path file = fs::weakly_canonical(dir / written, ec);
+        if (!ec && inside(file, real) && !inside(file, real_except) && (program || fs::exists(file, ec))) out.push_back(file.lexically_relative(real));
+    };
+    if (generator == "Ninja") {
+        for (const auto& line : split_lines(capture({"ninja", "-C", dir.string(), "-t", "targets", "all"}))) {
+            size_t colon = line.rfind(": ");
+            if (colon != line.npos && line.compare(colon, line.npos, ": phony") != 0) look_at(line.substr(0, colon), line.find("_LINKER__", colon) != line.npos);
+        }
+    } else {
+        std::error_code ec;
+        for (const auto& e : fs::directory_iterator(dir / ".cmake/api/v1/reply", ec)) {
+            if (e.path().filename().string().rfind("target-", 0) != 0) continue;
+            try {
+                const Json target = Json::parse(read_file(e.path()));
+                if (target["type"].string == "OBJECT_LIBRARY") continue;
+                for (const Json& a : target["artifacts"].array) look_at(a["path"].string, true);
+            } catch (const std::runtime_error&) {
+                continue;
             }
-            fs::create_symlink(target, to / below);
-            continue;
         }
-        if (it->is_directory()) {
-            if (not_source(it->path(), except)) it.disable_recursion_pending();
-            else fs::create_directory(to / below);
-        } else if (it->is_regular_file() && std::find(without.begin(), without.end(), below) == without.end()) {
-            fs::copy_file(it->path(), to / below);
-            fs::last_write_time(to / below, it->last_write_time());
+        fs::remove_all(dir / ".cmake", ec);  // the other builds have none
+    }
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+void copy_source(const fs::path& from, const fs::path& to, const fs::path& except, const std::vector<fs::path>& without) {
+    const fs::path real = fs::canonical(from);
+    fs::create_directories(to);
+    fs::path last = from;
+    try {
+        for (fs::recursive_directory_iterator it(from), end; it != end; ++it) {
+            last = it->path();
+            fs::path below = it->path().lexically_relative(from);
+            if (it->is_symlink()) {
+                // A link into the project has to lead into the copy, and one that leads out has to go on working.
+                fs::path target = fs::read_symlink(it->path());
+                if (target.is_absolute() || climbs_out(below.parent_path(), target)) {
+                    std::error_code ec;
+                    const fs::path full = fs::weakly_canonical(real / below.parent_path() / target, ec);
+                    // links that go in a circle stay as they are
+                    if (!ec) target = std::mismatch(real.begin(), real.end(), full.begin(), full.end()).first == real.end() ? (to / full.lexically_relative(real)).lexically_normal() : full;
+                }
+                fs::create_symlink(target, to / below);
+                continue;
+            }
+            if (it->is_directory()) {
+                if (not_source(it->path(), except)) it.disable_recursion_pending();
+                else fs::create_directory(to / below);
+            } else if (it->is_regular_file() && std::find(without.begin(), without.end(), below) == without.end()) {
+                fs::copy_file(it->path(), to / below);
+                fs::last_write_time(to / below, it->last_write_time());
+            }
         }
+    } catch (const fs::filesystem_error& e) {
+        throw std::runtime_error("Could not copy " + last.string() + ". Each build needs its own copy of this project. " + e.code().message());
     }
 }
 

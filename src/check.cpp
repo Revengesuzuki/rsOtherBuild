@@ -5,6 +5,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <chrono>
 #include <cstdlib>
 #include <fstream>
@@ -120,6 +121,47 @@ std::string with_other_folder(std::string text, const std::string& from, const s
     return text;
 }
 
+// Puts the folder `to` in place of `from` in an argument for CMake. Other paths may contain the same names.
+std::string with_folder_replaced(const std::string& text, const std::vector<std::string>& from, const std::string& to) {
+    std::string out;
+    size_t start = 0;  // of the path that is being read
+    for (size_t i = 0; i < text.size();) {
+        const std::string before = text.substr(start, i - start);
+        auto here = std::find_if(from.begin(), from.end(), [&](const std::string& f) {
+            size_t end = i + f.size();
+            return text.compare(i, f.size(), f) == 0 && (end == text.size() || std::string("/;:, \"'").find(text[end]) != std::string::npos);
+        });
+        // -I/folder and the like have their path right behind the option
+        if (here != from.end() && (before.empty() || (before[0] == '-' && before.find('/') == before.npos))) {
+            out += to;
+            i += here->size();
+            continue;
+        }
+        if (std::string("=;:, \"'").find(text[i]) != std::string::npos) start = i + 1;
+        out += text[i++];
+    }
+    return out;
+}
+
+// The user's arguments for CMake, with "-D X=1" as "-DX=1". Throws at one that names a folder to build
+// in or a project: CMake would work there, and that may be a build of the user's.
+std::vector<std::string> cmake_arguments(const std::vector<std::string>& given) {
+    static const std::set<std::string> short_ones = {"-D", "-U", "-C", "-G", "-T", "-A"}, long_ones = {"--toolchain", "--install-prefix", "--preset"};
+    std::vector<std::string> out;
+    for (size_t i = 0; i < given.size(); ++i) {
+        const std::string& a = given[i];
+        if (a.empty()) continue;
+        const std::string option = a.substr(0, 2);
+        if (option == "-B" || option == "-S" || option == "-H" || a[0] != '-')
+            throw std::runtime_error("This argument can't go to cmake: " + a + ". rsotherbuild chooses the folders itself.");
+        out.push_back(a);
+        if (i + 1 == given.size()) break;
+        if (short_ones.count(a) > 0) out.back() += given[++i];
+        else if (long_ones.count(a) > 0) out.push_back(given[++i]);
+    }
+    return out;
+}
+
 class Checker {
 public:
     Checker(const Options& o, const Progress& say) : o_(o), say_(say) {}
@@ -160,6 +202,7 @@ private:
     }
 
     void prepare() {
+        auto args = cmake_arguments(o_.cmake_args);
         work_ = fs::absolute(o_.work).lexically_normal();
         if (!work_.has_filename()) work_ = work_.parent_path();
         // Build folders are deleted without asking, so nothing of the user's may lie in the work folder.
@@ -175,14 +218,15 @@ private:
         fs::create_directories(work_);
         lock_ = open((work_ / marker).c_str(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0644);
         if (lock_ < 0) throw std::runtime_error("Could not write to " + work_.string());
-        if (flock(lock_, LOCK_EX | LOCK_NB) != 0) throw std::runtime_error(work_.string() + " is in use by another run. Pick another folder with --work.");
-        fs::remove_all(work_ / set_aside);  // left behind if the last run was stopped at a bad moment
+        if (flock(lock_, LOCK_EX | LOCK_NB) != 0) throw std::runtime_error(work_.string() + (errno == EWOULDBLOCK ? " is in use by another run." : " is on a file system that can't lock files.") + " Pick another folder with --work.");
+        Tree left;  // behind, if the last run was stopped at a bad moment
+        left.root = work_ / set_aside;
+        make_room(left);
         fs::create_directories(work_ / "logs");
         std::ofstream(work_ / marker) << "Folder used by rsotherbuild. It can be deleted.\n";
         std::ofstream(work_ / ".gitignore") << "*\n";
         for (const auto& e : fs::directory_iterator(work_ / "logs")) fs::remove(e.path());
 
-        auto args = o_.cmake_args;
         std::string cxx = !o_.cxx.empty() ? o_.cxx : take(args, "CMAKE_CXX_COMPILER");
         std::string cc = !o_.cc.empty() ? o_.cc : take(args, "CMAKE_C_COMPILER");
         if (cxx.empty()) cxx = env_or("CXX");
@@ -196,6 +240,7 @@ private:
 
         source_ = fs::absolute(o_.source).lexically_normal();
         if (!source_.has_filename()) source_ = source_.parent_path();
+        if (std::error_code ec; !fs::equivalent(source_, project, ec)) source_ = project;  // "link/.." is not where it seems to be
         base_.source = source_;
         place(base_, "normal");
         base_.normal_dir = base_.dir;
@@ -208,9 +253,15 @@ private:
         std::string ld = take(args, "CMAKE_EXE_LINKER_FLAGS");
         if (ld.empty()) ld = env_or("LDFLAGS");
         if (!ld.empty()) base_.ldflags = {ld};
+        base_.generator = find_program("ninja").empty() ? "Unix Makefiles" : "Ninja";
+        std::erase_if(args, [&](const std::string& a) {
+            if (a.rfind("-G", 0) != 0) return false;
+            base_.generator = a.substr(2);
+            return true;
+        });
+        if (base_.generator != "Ninja" && base_.generator != "Unix Makefiles") throw std::runtime_error("rsotherbuild can only build with Ninja and Unix Makefiles, not with " + base_.generator + ".");
         base_.cmake_args = args_ = args;
         base_.targets = o_.targets;
-        base_.generator = find_program("ninja").empty() ? "Unix Makefiles" : "Ninja";
         base_.jobs = o_.jobs > 0 ? o_.jobs : static_cast<int>(std::max(1u, std::thread::hardware_concurrency()));
         base_.build_timeout = o_.build_timeout;
         base_.keep_objects = !o_.drop_objects;
@@ -254,9 +305,9 @@ private:
         t.dir = copies_ ? t.root / "build" : t.root;
         if (!copies_) return;
         t.source = t.root / "source";
-        if (inside_) t.dir = t.source / (fs::exists(source_ / "build") ? "build-rsotherbuild" : "build");
+        if (inside_) t.dir = t.source / (fs::exists(fs::symlink_status(source_ / "build")) ? "build-rsotherbuild" : "build");
         t.cmake_args = args_;
-        for (auto& a : t.cmake_args) a = with_other_folder(a, source_.string() + "/", t.source.string() + "/");
+        for (auto& a : t.cmake_args) a = with_folder_replaced(a, {source_.string(), fs::canonical(source_).string()}, t.source.string());
     }
 
     bool configure(const Tree& t) const {
@@ -298,6 +349,7 @@ private:
         make_room(base_);
         r.compiler = trim(split_lines(capture({cxx_, "--version"}) + "\n").front());
         auto start = fs::last_write_time(work_ / marker);
+        if (!copies_) base_.ask_for_programs();
         if (!configure(base_)) {
             r.error = "The normal build does not configure. " + base_.why("configure") + "\nLog: " + base_.log("configure").string();
             if (!r.in_source.empty()) r.error += "\nIt was tried in a copy of the source folder, because the project puts " + r.in_source + " into that folder.";
@@ -312,6 +364,14 @@ private:
         if (folders.size() > 1) {
             r.error = "Tests are registered in " + std::to_string(folders.size()) + " separate folders, such as " + folders[0].string() + " and " + folders[1].string() + ", and ctest can't see them from the top. Call enable_testing() in the top CMakeLists.txt, or check one of the folders if it is a project of its own.";
             return false;
+        }
+        if (!copies_) {
+            // a build in the user's own folder would replace the programs that are there now
+            left_in_source_ = base_.will_write_into_source(work_);
+            if (!left_in_source_.empty()) {
+                r.in_source = left_in_source_.front().string();
+                return normal_in_copy(r);
+            }
         }
         r.normal_incomplete = !base_.build();
         if (std::string log = r.normal_incomplete && base_.generator == "Ninja" ? base_.log_text("build") : ""; !ninja_gave_up(log).empty() && not_about_the_code(log).empty() && !find_program("make").empty()) {
@@ -404,7 +464,7 @@ private:
         } catch (const fs::filesystem_error&) {
             out.clear();  // no room for the copy, for example: then nothing is concluded
         }
-        fs::remove_all(base_.root);
+        make_room(base_);
         fs::rename(whole, base_.root);
         return out;
     }
@@ -578,7 +638,7 @@ private:
         if (!t.build() && !normal_incomplete_) return false;
         // before the tests run, because they may leave programs of their own behind
         for (auto& x : group)
-            if (x.setting.id == SettingId::reverse_init) x.reach = measure_lld(t.root);
+            if (x.setting.id == SettingId::reverse_init) x.reach = measure_lld(t.root, fs::last_write_time(work_ / marker));
         auto results = t.run_tests({}, limit_, o_.test_jobs);
         std::vector<std::string> unchecked;
         if (!results || !differences(base, *results, unchecked).empty() || !unchecked.empty() || !newly_passing(base, *results).empty()) return false;
@@ -641,7 +701,7 @@ private:
                 if (x.error.empty()) x.error = "see " + t.log("build").string();
             }
             if (!from_commands) {
-                x.reach = measure_lld(t.root);
+                x.reach = measure_lld(t.root, fs::last_write_time(work_ / marker));
                 if ((x.reach.files > 0 || !x.incomplete_build) && nothing_changed(x)) { finish(x, t); return x; }
             }
         } else {

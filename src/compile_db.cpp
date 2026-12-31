@@ -197,7 +197,7 @@ Reach measure_reach(const Setting& setting, const std::vector<CompileCommand>& n
     return r;
 }
 
-Reach measure_lld(const fs::path& build_dir) {
+Reach measure_lld(const fs::path& build_dir, fs::file_time_type start) {
     Reach r;
     std::error_code ec;
     fs::recursive_directory_iterator it(build_dir, fs::directory_options::skip_permission_denied, ec), end;
@@ -208,7 +208,7 @@ Reach measure_lld(const fs::path& build_dir) {
             it.disable_recursion_pending();
             continue;
         }
-        if (!it->is_regular_file(ec) || it->is_symlink(ec) || it->path().extension() == ".o") continue;
+        if (!it->is_regular_file(ec) || it->is_symlink(ec) || it->path().extension() == ".o" || it->last_write_time(ec) < start) continue;
         std::string data = read_file(it->path());
         // ELF type 2 is a program, 3 a shared library or a position independent program
         if (data.size() < 18 || data.compare(0, 4, "\x7f" "ELF") != 0 || (data[16] != 2 && data[16] != 3)) continue;

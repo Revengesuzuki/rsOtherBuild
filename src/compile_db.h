@@ -38,7 +38,7 @@ Reach measure_reach(const Setting& setting, const std::vector<CompileCommand>& n
                     const std::string& wanted_c, const std::string& wanted_cxx, const FuseProbe& probe);
 
 // Programs and shared libraries in the build tree, and how many of them LLD linked.
-Reach measure_lld(const std::filesystem::path& build_dir);
+Reach measure_lld(const std::filesystem::path& build_dir, std::filesystem::file_time_type start);
 
 // Files built without a sanitizer that brings its own malloc.
 // True if GCC's -flto leaves every object file without ordinary machine code. LLD can't link those.

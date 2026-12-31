@@ -55,6 +55,12 @@ struct Tree {
     // with Make, CMake lets such files be deleted.
     std::vector<std::filesystem::path> failed_outputs() const;
 
+    // Files in the source folder that the build will write over, and programs that it will put there, relative
+    // to that folder. Asks Ninja, or CMake about the programs if the project is built with Make, which needs
+    // ask_for_programs() before configure(). Leaves out the folder `except`.
+    void ask_for_programs() const;
+    std::vector<std::filesystem::path> will_write_into_source(const std::filesystem::path& except) const;
+
     // Fills in `needs`. CTest runs a fixture along with a single test, but not what its DEPENDS names.
     void read_needs();
     // Runs the whole suite, or only `test` and what it depends on. Empty when ctest left no readable result.

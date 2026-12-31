@@ -107,7 +107,10 @@ int run(int argc, char** argv) {
         else if (a == "--only") o.only.push_back(setting());
         else if (a == "--skip") o.skip.push_back(setting());
         else if (a == "--target") o.targets.push_back(value());
-        else if (a == "--work") o.work = value();
+        else if (a == "--work") {
+            o.work = value();
+            if (o.work.empty()) throw std::runtime_error("--work needs a folder.");
+        }
         else if (a == "--keep") o.keep = true;
         else if (a == "--fast") o.fast = true;
         else if (a == "--ccache") o.ccache = true;
