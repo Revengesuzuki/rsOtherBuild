@@ -1,5 +1,5 @@
 # Uses the action the way another project would: by its public name, on a project that
-# shares nothing with the tool. Started by hand.
+# shares nothing with the tool. Started by hand after a release.
 name: Example
 on:
   workflow_dispatch:
@@ -27,3 +27,36 @@ jobs:
           test "${{ steps.check.outputs.findings }}" = 1
           grep -q '"test": "read_settings", "kind": "hangs"' "$REPORT"
           grep -q '"source_files": \[\["read_settings.cpp"\]\]' "$REPORT"
+  # the archives of the release, with the commands of the README, on a machine of each kind
+  archive:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - name: Download, check and run
+        run: |
+          version=$(sed -n 's/^project(rsOtherBuild VERSION \([0-9.]*\) .*/\1/p' CMakeLists.txt)
+          name=rsotherbuild-$version-linux-$(uname -m)
+          cp -r example "$RUNNER_TEMP/project"
+          cd "$RUNNER_TEMP"
+          for file in "$name.tar.gz" SHA256SUMS.txt; do
+            curl -fsSLO "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/v$version/$file"
+          done
+          sha256sum --check --ignore-missing SHA256SUMS.txt
+          tar xzf "$name.tar.gz"
+          code=0
+          "./$name/bin/rsotherbuild" project --test-timeout 5 > result.txt || code=$?
+          cat result.txt
+          # plain char is unsigned on ARM, so there the test hangs in the normal build
+          if [ "$(uname -m)" = x86_64 ]; then
+            test "$code" = 1
+            grep -q "^read_settings hangs with unsigned-char" result.txt
+            grep -q "source file behind it: read_settings.cpp" result.txt
+          else
+            test "$code" = 0
+            grep -q "^read_settings fails in the normal build and passes with signed-char" result.txt
+          fi

@@ -20,7 +20,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - name: Compilers and ccache
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ccache clang lld > /dev/null
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ccache clang clang-tools lld > /dev/null
       - name: Build
         run: cmake -S . -B build && cmake --build build -j "$(nproc)"
       - name: Test
