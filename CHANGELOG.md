@@ -1,5 +1,15 @@
 # Changelog
 
+## 3.2.0
+
+Only corrections again, from a second look at 3.1.0.
+
+- If `--only` and `--skip` left no setting over, the run ended with "No test failed" and exit code 0. Now it stops with exit code 2 before it builds anything.
+- An empty value, as in `--json=` or `--cxx=`, was taken for an option that was not given. Now the run stops and names the option.
+- Started from a makefile, the tool passed `MAKEFLAGS` on to the builds. With `-n` in it nothing was built again and a difference was missed, and with `-i` errors of the build were not seen.
+- A `.c` file that the project compiles as C++ counted as C. A project with no others was listed as having no C++ files under `other-library`.
+- If the tool was started with its input or output closed, its text could go to a file that it had opened instead.
+
 ## 3.1.0
 
 Only corrections. They come from reading all of the code once more.

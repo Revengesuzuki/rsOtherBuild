@@ -688,6 +688,7 @@ Changed on 31 December 2026. The versions 1.0.0, 2.0.0 and 3.0.0 come one after 
 | 3.0.0 | a new setting, `other-machine`, see below |
 | 3.0.1 | two corrections, see [further down](#version-301) |
 | 3.1.0 | corrections only, see [further down](#version-310) |
+| 3.2.0 | corrections only, see [further down](#version-320) |
 
 Each of the three is released when its feature has been tried on real projects, when its tests pass on x86-64 and ARM, when the archive has run in a clean folder, and when the comparison of files before and after a run has been done again with it. Since 1 January 2027 no more full rounds of checks are asked for before 3.0.0. One round came with 3.1.0, and one more after it. What stops a release is harm to anyone's files or computer, a security hole, or a wrong result of the main feature.
 
@@ -817,3 +818,9 @@ Two of the gaps stay, because closing them would be a new feature. README.md nam
 
 - A test whose program is built with `-fsanitize=undefined` is never counted under `other-machine`, even if it fails for another reason.
 - The cross compiler can't be named on the command line.
+
+## Version 3.2.0
+
+After 3.1.0 the tool was started in about 50 unusual ways: with variables set that change what CMake, CTest, Make and Ninja do, with closed inputs and outputs, with presets and toolchain files, with options that contradict each other, and on small projects with fixtures, unity builds, versioned libraries and files in another language than their name says. Five mistakes turned up, and each has a test now. [CHANGELOG.md](CHANGELOG.md) lists them. The test suite was also run with a build of the tool that checks its memory accesses and undefined behavior.
+
+This is the last planned version. What the tool can't do is in README.md.
