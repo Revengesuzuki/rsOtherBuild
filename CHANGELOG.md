@@ -1,5 +1,19 @@
 # Changelog
 
+## 3.1.0
+
+Only corrections. They come from reading all of the code once more.
+
+- `--markdown` added its text to whatever file it was given, a source file of the project too, and went through links. Now it writes to a new or empty file, and adds text only to an earlier summary of its own and to the job summary of GitHub, the file in `GITHUB_STEP_SUMMARY`. Anything else is left as it is, and the run stops with exit code 2 before it builds anything. If you collected other text in the same file, name a file of its own now.
+- `other-machine` could blame the machine for a fault of the emulator, if the name of a test program had `.so` in the middle, or if a script started a program that no target of CMake makes. The control build now runs every program in QEMU.
+- If Ninja did not answer when asked what a build writes, the check for files outside of the work folder found nothing, and the build went on. Now Make does the build, and if there is no Make, the run stops.
+- If nobody read the output any more, as with `| head`, the files for `--json` and `--markdown` were not written.
+- A file for `--json` or `--markdown` in a folder that does not exist was only noticed at the end of the run. The same file for both mixed two reports.
+- Files ending in `.CPP`, `.cp`, `.mpp`, `.ccm`, `.cxxm` and `.c++m` were not counted as C++. A project with no others was listed as not applied.
+- `--keep=no` and the like kept the builds. An option that takes no value now refuses one.
+- A `/tmp` that can't be written to was reported as a missing cmake.
+- `&` and `~` in the name of a test came out wrong in the job summary.
+
 ## 3.0.1
 
 - `--json` replaced whatever file it was given, a source file of the project too, and the file behind a link. Now it only writes over a report of rsOtherBuild or an empty file. Anything else is left as it is, and the run stops with exit code 2 before it builds anything.

@@ -69,8 +69,8 @@ It was tested with GCC 13, Clang 18.1, LLD 18, libc++ 18, QEMU 8.2 and CMake 3.2
 Each [release](https://github.com/Revengesuzuki/rsOtherBuild/releases) has an archive for x86-64 and one for ARM. The program inside is a single file with no libraries to install:
 
 ```sh
-tar xzf rsotherbuild-3.0.1-linux-x86_64.tar.gz
-./rsotherbuild-3.0.1-linux-x86_64/bin/rsotherbuild path/to/project
+tar xzf rsotherbuild-3.1.0-linux-x86_64.tar.gz
+./rsotherbuild-3.1.0-linux-x86_64/bin/rsotherbuild path/to/project
 ```
 
 To build it yourself you need a C++20 compiler:
@@ -109,7 +109,7 @@ The work folder has to be new, empty or from an earlier run, and must not contai
 
 **Checking a project runs its code.** The CMake files, build steps and tests of the project run several times, with your rights and without a sandbox. They can do whatever they do when you build the project yourself, and that includes downloads. So only check projects that you would build yourself.
 
-The tool itself writes to the work folder, to the files you name with `--json` and `--markdown`, and to temporary files in `/tmp` that it deletes again. It makes no network connections. `--json` writes over an older report of the tool or an empty file, but leaves any other file as it is and stops. It does not go through a link to a file. `--markdown` adds its text to the end of the file you name, whatever is in it. With `--ccache`, ccache writes to its own cache as usual.
+The tool itself writes to the work folder, to the files you name with `--json` and `--markdown`, and to temporary files in `/tmp` that it deletes again. It makes no network connections. `--json` writes over an older report of the tool or an empty file, but leaves any other file as it is and stops. `--markdown` is as careful: it writes to a new or empty file, and adds text only to an earlier summary of the tool and to the file that `GITHUB_STEP_SUMMARY` names, which is the job summary of GitHub. Neither goes through a link to a file. With `--ccache`, ccache writes to its own cache as usual.
 
 Each build has its own copy of your source folder, without build folders that lie in it. Whatever the project writes to its source folder lands in the copy, and your folder stays as it is.
 
@@ -226,7 +226,7 @@ The search links and runs the test again about ten to twenty times for each find
 runs-on: ubuntu-24.04  # or ubuntu-24.04-arm
 steps:
   - uses: actions/checkout@v5
-  - uses: Revengesuzuki/rsOtherBuild@v3.0.1
+  - uses: Revengesuzuki/rsOtherBuild@v3.1.0
     with:
       cmake-args: |
         -DMYLIB_TESTS=ON
@@ -255,7 +255,8 @@ What to expect:
 - A library that your project does not build itself has to be installed for the other machine too. Without it the project does not configure, or the tests that need it are listed and not counted. The same goes for assembler code that exists for one machine only.
 - Tests that start other programs of the project need an entry for QEMU in the kernel's `binfmt_misc`. On an ordinary Ubuntu the package `qemu-user-static` makes one, in a container it is often missing. Without it such a test is listed as "not emulated" and not counted if it fails.
 - Some projects leave out their tests when they are built for another machine. The report gives the number that did not run.
-- A test that fails in a program with `-fsanitize=undefined` or `-fsanitize=vptr` is listed and not counted. Ubuntu links the C++ library for cross compilers in another way than the one of a real ARM machine, and such a program then never gets past its first check.
+- A test that fails in a program with `-fsanitize=undefined` or `-fsanitize=vptr` is listed and not counted. Ubuntu links the C++ library for cross compilers in another way than the one of a real ARM machine, and such a program then never gets past its first check. This also hides a failure with another cause.
+- The cross compiler is found by its name, `aarch64-linux-gnu-g++` or `x86_64-linux-gnu-g++`, with or without a version behind it. There is no option to name another one.
 - QEMU does not show what a weaker order of memory accesses does to a program with threads. An x86-64 processor keeps ARM code in a stricter order than ARM itself would. For that you need a real ARM machine.
 
 ## What it can't see
