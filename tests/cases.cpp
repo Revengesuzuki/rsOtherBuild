@@ -325,6 +325,67 @@ static const std::map<std::string, std::function<void()>> cases = {
             EXPECT(g.setting("other-machine")["note"].string.find("On Ubuntu") != std::string::npos);
         }
     }},
+    {"unset_member", [] {
+        for (const char* compiler : {"g++", "clang++"}) {
+            for (const char* which : {"unset_member", "unset_member_own_flags"}) {
+                Got g = check(which, {"--only", "stack-pattern", "--cxx", compiler});
+                EXPECT_EQ(g.found("stack-pattern"), "unset_member:fails");
+                EXPECT(g.text.find("source file behind it: unset_member.cpp") != std::string::npos);
+                EXPECT_EQ(g.text.find("-flifetime-dse=1") != std::string::npos, std::string(compiler) == "g++");
+            }
+            // the flag for GCC would stop a build that the project does with Clang in any case
+            EXPECT_EQ(check("unset_member_own_compiler", {"--only", "stack-pattern", "--cxx", compiler}).found("stack-pattern"), "unset_member:fails");
+            // built together with another setting first
+            EXPECT_EQ(check("unset_member", {"--fast", "--only", "stack-pattern", "--only", other_char, "--cxx", compiler}).found("stack-pattern"), "unset_member:fails");
+        }
+    }},
+    {"json_file", [] {
+        // --json only writes over a report of its own
+        const fs::path file = g_dir / "result.json", precious = g_dir / "precious.cpp", link = g_dir / "link.json", work = g_dir / "json-work";
+        auto start = [&](const fs::path& to) {
+            return rsob::run({{g_program, g_project, "--work", work.string(), "--only", other_char, "--json", to.string(), "--", "-DCASE=clean"}, {{"CXX", "g++"}, {"CC", "gcc"}}, {}, g_dir / "output.txt", 0}).code;
+        };
+        auto write = [](const fs::path& to, const std::string& text) { std::ofstream(to, std::ios::trunc) << text; };
+        for (const auto& p : {file, precious, link, work}) fs::remove_all(p);
+        const std::string source = "int main() {}\n", package = "{\n  \"version\": \"1.0.0\",\n  \"source\": \"src/index.js\"\n}\n";
+        for (const std::string& text : {source, package}) {
+            write(precious, text);
+            EXPECT_EQ(start(precious), 2);
+            EXPECT_EQ(rsob::read_file(precious), text);
+            EXPECT(!fs::exists(work));  // it says so before anything is built
+            EXPECT(rsob::read_file(g_dir / "output.txt").find("precious.cpp") != std::string::npos);
+        }
+        fs::create_symlink(precious, link);
+        EXPECT_EQ(start(link), 2);
+        EXPECT_EQ(rsob::read_file(precious), package);
+        fs::remove(link);
+        fs::create_symlink(g_dir / "not-there.json", link);
+        EXPECT_EQ(start(link), 2);
+        EXPECT(!fs::exists(g_dir / "not-there.json"));
+        EXPECT_EQ(start(g_dir), 2);
+
+        // a new file, the same once more, an empty one, and a report of version 3.0.0
+        EXPECT_EQ(start(file), 0);
+        const std::string first = rsob::read_file(file);
+        EXPECT(Json::parse(first)["complete"].boolean);
+        EXPECT_EQ(start(file), 0);
+        EXPECT(Json::parse(rsob::read_file(file))["complete"].boolean);
+        write(file, "");
+        EXPECT_EQ(start(file), 0);
+        std::string old = first;
+        const std::string tool = "  \"tool\": \"rsOtherBuild\",\n";
+        EXPECT(old.find(tool) != std::string::npos);
+        if (old.find(tool) != std::string::npos) old.erase(old.find(tool), tool.size());
+        write(file, old + std::string(100000, ' '));
+        EXPECT_EQ(start(file), 0);
+        EXPECT(rsob::read_file(file).size() < 50000);
+        EXPECT_EQ(start("/dev/null"), 0);
+        // a file that takes the place while the check runs: a test of the project writes it
+        fs::remove(file);
+        rsob::run({{g_program, g_project, "--work", work.string(), "--only", other_char, "--json", file.string(), "--", "-DCASE=writes_the_report", "-DREPORT=" + file.string()}, {{"CXX", "g++"}, {"CC", "gcc"}}, {}, g_dir / "output.txt", 0});
+        EXPECT_EQ(rsob::read_file(file), "mine\n");
+        for (const auto& p : {file, precious, link, work}) fs::remove_all(p);
+    }},
     {"clean", [] {
         Got g = check("clean", {"--strict"});
         EXPECT_EQ(g.code, 0);
