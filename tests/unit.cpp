@@ -117,7 +117,8 @@ static Reach reach(SettingId id, const std::string& before, const std::string& a
         return cpu && fuse && optimised;
     };
     for (const Setting& s : all_settings(arch))
-        if (s.id == id) return measure_reach(s, db(before, file), db(after, file), "/usr/bin/clang", "/usr/bin/clang++", probe);
+        if (const std::string compiler = file.ends_with(".c") ? "/usr/bin/gcc" : "/usr/bin/g++"; s.id == id)
+            return measure_reach(s, db(before, file, compiler), db(after, file, compiler), "/usr/bin/clang", "/usr/bin/clang++", probe);
     throw std::runtime_error("no such setting");
 }
 
@@ -180,6 +181,9 @@ static void reaches() {
     EXPECT_EQ(same.applied, 0);
     EXPECT_EQ(same.blocker, "/usr/bin/g++");
     EXPECT_EQ(measure_reach(*find_setting("other-compiler"), db(""), db("", "/p/a.cpp", "/usr/bin/ccache /usr/bin/clang++"), "/usr/bin/clang", "/usr/bin/clang++", nullptr).applied, 1);
+    // a project can have a .c file compiled as C++
+    EXPECT_EQ(measure_reach(*find_setting("other-library"), db("", "/p/a.c", "g++"), db("-stdlib=libc++", "/p/a.c", "/usr/bin/clang++"), "clang", "clang++", nullptr).applied, 1);
+    EXPECT_EQ(measure_reach(*find_setting("other-library"), db("", "/p/a.c", "gcc"), db("", "/p/a.c", "/usr/bin/clang"), "clang", "clang++", nullptr).files, 0);
     EXPECT_EQ(measure_heap(db("-fsanitize=undefined")).applied, 1);
     EXPECT_EQ(measure_heap(db("-fsanitize=undefined,address")).applied, 0);
     // every ending that CMake takes for C++ by itself

@@ -968,6 +968,17 @@ static const std::map<std::string, std::function<void()>> cases = {
         EXPECT_EQ(check("clean", {"--keep=no", "--only", other_char}).code, 2);
         EXPECT_EQ(check("clean", {"--only", other_char, "--json", (g_dir / "no-such-folder/r.json").string()}).code, 2);
         EXPECT(rsob::read_file(g_dir / "output.txt").find("normal build") == std::string::npos);
+        // nothing to check is no good news
+        EXPECT_EQ(check("clean", {"--only", other_char, "--skip", other_char}).code, 2);
+        for (const char* empty : {"--json=", "--markdown=", "--cxx=", "--other-cxx=", "--target="}) EXPECT_EQ(check("clean", {"--only", other_char, empty}).code, 2);
+        // flags for the make that started this are not for the builds here
+        setenv("MAKEFLAGS", "-n", 1);
+        EXPECT_EQ(check("planted", {"--only", other_char}, {"-G", "Unix Makefiles"}).code, 1);
+        unsetenv("MAKEFLAGS");
+        // without output, its text must not land in a file that is opened instead
+        fs::remove_all(g_dir / "new-work");
+        rsob::run({{"sh", "-c", "exec \"$@\" <&- >&- 2>&-", "sh", g_program, g_project, "--only", other_char, "--work", (g_dir / "new-work").string(), "--", "-DCASE=clean"}, {}, {}, {}, 0});
+        EXPECT_EQ(rsob::read_file(g_dir / "new-work/.rsotherbuild"), "Folder used by rsotherbuild. It can be deleted.\n");
         // the work folder is made by the run, so a report may go there
         fs::remove_all(g_dir / "new-work");
         EXPECT_EQ(rsob::run({{g_program, g_project, "--only", other_char, "--work", (g_dir / "new-work").string(), "--json", (g_dir / "new-work/r.json").string(), "--", "-DCASE=clean"}, {}, {}, {}, 0}).code, 0);
