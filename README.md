@@ -232,7 +232,7 @@ steps:
         -DMYLIB_TESTS=ON
 ```
 
-The job fails if there is a finding, and the result appears in the job summary. The inputs `source`, `only`, `skip` and `options` match the command line, and the outputs are `findings` and `report`, the path of the JSON file. For `other-library`, install `libc++-dev` and `libc++abi-dev` in a step before it, and for `other-machine` `qemu-user-static` and `g++-aarch64-linux-gnu`, or `g++-x86-64-linux-gnu` on an ARM runner. Without them those settings are listed as not available. [rsOtherBuild-example](https://github.com/Revengesuzuki/rsOtherBuild-example) is a small project that uses it.
+The job fails if there is a finding, and the result appears in the job summary. The inputs `source`, `only`, `skip` and `options` match the command line, and the outputs are `findings` and `report`, the path of the JSON file. For `other-library`, install `libc++-dev` and `libc++abi-dev` in a step before it, and for `other-machine` `qemu-user-static` and `g++-aarch64-linux-gnu`, or `g++-x86-64-linux-gnu` on an ARM runner. Without them those settings are listed as not available.
 
 ## On another machine
 
