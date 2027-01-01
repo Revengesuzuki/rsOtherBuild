@@ -686,6 +686,7 @@ Changed on 31 December 2026. The versions 1.0.0, 2.0.0 and 3.0.0 come one after 
 | 1.0.1 | the fixes of the eighth round |
 | 2.0.0 | a new setting, `other-library`, see below |
 | 3.0.0 | a new setting, `other-machine`, see below |
+| 3.0.1 | two corrections, see [further down](#version-301) |
 
 Each of the three is released when its feature has been tried on real projects, when its tests pass on x86-64 and ARM, when the archive has run in a clean folder, and when the comparison of files before and after a run has been done again with it. Since 1 January 2027 no more full rounds of checks are asked for before 3.0.0. They come with 3.1. What stops a release is harm to anyone's files or computer, a security hole, or a wrong result of the main feature.
 
@@ -798,6 +799,13 @@ The files before and after a run were compared for 10 sample projects with Ninja
 
 Not tried: real projects on an ARM machine, where the tests run as x86-64 programs. Only the test suite and the archive run there, on a GitHub runner. Real projects with Clang as the normal compiler, and on other distributions than Ubuntu 24.04.
 
+## Version 3.0.1
+
+Two corrections, each with a test that failed before.
+
+- `--json` wrote over any file. It now refuses one that is not a report of this tool, before anything is built and once more when the report is written.
+- `stack-pattern` adds `-flifetime-dse=1` for C++ if every C++ compiler of the project takes it, which means GCC. Without it, GCC drops the pattern in members that a constructor forgets. To see whether the flag causes false findings, the setting was run on 17 projects from GitHub with 406 tests, all with GCC 13.3 on x86-64 and no planted mistake. There was no finding. One test was unsteady and not counted.
+
 ## For version 3.1
 
 Known gaps, none of which gives a wrong finding that is known:
@@ -805,4 +813,5 @@ Known gaps, none of which gives a wrong finding that is known:
 - A test program that no target of CMake makes, and that the command of the test does not name, runs without QEMU in the control build.
 - A test that is built with `-fsanitize=undefined` is never counted under `other-machine`, even if it fails for another reason.
 - The cross compiler can't be named on the command line.
+- `--markdown` adds its text to the end of any file it is given, a source file too, and goes through links. It has to add to the job summary of GitHub, which may have text of other steps in it, so it can't refuse every file it did not write.
 - A second full round of checks over the code of 3.0.0.

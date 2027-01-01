@@ -69,8 +69,8 @@ It was tested with GCC 13, Clang 18.1, LLD 18, libc++ 18, QEMU 8.2 and CMake 3.2
 Each [release](https://github.com/Revengesuzuki/rsOtherBuild/releases) has an archive for x86-64 and one for ARM. The program inside is a single file with no libraries to install:
 
 ```sh
-tar xzf rsotherbuild-3.0.0-linux-x86_64.tar.gz
-./rsotherbuild-3.0.0-linux-x86_64/bin/rsotherbuild path/to/project
+tar xzf rsotherbuild-3.0.1-linux-x86_64.tar.gz
+./rsotherbuild-3.0.1-linux-x86_64/bin/rsotherbuild path/to/project
 ```
 
 To build it yourself you need a C++20 compiler:
@@ -109,7 +109,7 @@ The work folder has to be new, empty or from an earlier run, and must not contai
 
 **Checking a project runs its code.** The CMake files, build steps and tests of the project run several times, with your rights and without a sandbox. They can do whatever they do when you build the project yourself, and that includes downloads. So only check projects that you would build yourself.
 
-The tool itself writes to the work folder, to the files you name with `--json` and `--markdown`, and to temporary files in `/tmp` that it deletes again. It makes no network connections. With `--ccache`, ccache writes to its own cache as usual.
+The tool itself writes to the work folder, to the files you name with `--json` and `--markdown`, and to temporary files in `/tmp` that it deletes again. It makes no network connections. `--json` writes over an older report of the tool or an empty file, but leaves any other file as it is and stops. It does not go through a link to a file. `--markdown` adds its text to the end of the file you name, whatever is in it. With `--ccache`, ccache writes to its own cache as usual.
 
 Each build has its own copy of your source folder, without build folders that lie in it. Whatever the project writes to its source folder lands in the copy, and your folder stays as it is.
 
@@ -138,7 +138,7 @@ On x86-64:
 |---|---|---|
 | `dirty-heap` | glibc fills new memory with a byte that is not zero | reading memory from `malloc` before writing to it |
 | `unsigned-char` | `-funsigned-char` | `char` compared with `EOF` or used for small negative numbers |
-| `stack-pattern` | `-ftrivial-auto-var-init=pattern` | local variables and members nobody set |
+| `stack-pattern` | `-ftrivial-auto-var-init=pattern`, and with GCC `-flifetime-dse=1` for C++ | local variables nobody set, and members that the constructor of a local variable forgets |
 | `fused-math` | `-march=x86-64-v3 -ffp-contract=fast` | exact comparisons of floating point results |
 | `other-compiler` | Clang for GCC, or GCC for Clang | reliance on the order in which arguments are evaluated |
 | `other-library` | Clang with libc++, compared with Clang and libstdc++ | reliance on the order in a `std::unordered_map`, on where `std::sort` leaves equal elements, on the numbers a `std::uniform_int_distribution` gives |
@@ -146,7 +146,7 @@ On x86-64:
 | `no-asserts` | `-DNDEBUG` | work that is done inside an `assert` |
 | `other-machine` | a build for 64-bit ARM, with its tests run in QEMU | a floating point number that does not fit into an `int`, digits of a `long double`, the sign of `char`, code that was only written for x86 |
 
-`dirty-heap` and `stack-pattern` don't stand for a different platform. They make reads of unset memory visible, and such a read is a mistake everywhere.
+`dirty-heap` and `stack-pattern` don't stand for a different platform. They make reads of unset memory visible, and such a read is a mistake everywhere. The second flag of `stack-pattern` is there because GCC assumes that nobody reads what the memory held before a constructor ran. With `-O2` it drops the pattern otherwise, if it can see the constructor. Members of an object from `new` are what `dirty-heap` is for.
 
 `other-library` shows what your tests rely on in libstdc++ that the standard leaves open. macOS, FreeBSD and Android use libc++, so a test that fails here can fail there. libc++ comes with Clang. If your normal build is done with GCC, the tool compares with a second build, by Clang with libstdc++, so that a difference between the compilers isn't blamed on the library. That is the build of `other-compiler` if this setting runs too. A test that already fails in it can't be compared and is counted in the report.
 
@@ -226,7 +226,7 @@ The search links and runs the test again about ten to twenty times for each find
 runs-on: ubuntu-24.04  # or ubuntu-24.04-arm
 steps:
   - uses: actions/checkout@v5
-  - uses: Revengesuzuki/rsOtherBuild@v3.0.0
+  - uses: Revengesuzuki/rsOtherBuild@v3.0.1
     with:
       cmake-args: |
         -DMYLIB_TESTS=ON

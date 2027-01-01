@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.0.1
+
+- `--json` replaced whatever file it was given, a source file of the project too, and the file behind a link. Now it only writes over a report of rsOtherBuild or an empty file. Anything else is left as it is, and the run stops with exit code 2 before it builds anything.
+- With GCC and `-O2`, `stack-pattern` missed members that a constructor forgets to set, if the constructor is in the same file as the variable. GCC dropped the pattern there. The setting now adds `-flifetime-dse=1` for C++ files.
+- The JSON report begins with a new line, `"tool": "rsOtherBuild"`.
+
 ## 3.0.0
 
 There is a ninth setting, `other-machine`. It builds the project for the other kind of machine, ARM on x86-64 and x86-64 on ARM, and runs the tests in QEMU. That shows what no compiler flag can imitate: what becomes of a number that does not fit into an `int`, the digits of a `long double`, and code that has a branch of its own for each machine.
