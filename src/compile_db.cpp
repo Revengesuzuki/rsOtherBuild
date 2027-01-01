@@ -18,14 +18,15 @@ namespace {
 
 bool starts(std::string_view s, std::string_view p) { return s.substr(0, p.size()) == p; }
 
-bool is_c(const std::string& file) { return fs::path(file).extension() == ".c"; }
-
 std::string compiler_of(const std::vector<std::string>& argv) {
     if (argv.empty()) return {};
     std::string name = fs::path(argv[0]).filename().string();
     bool launcher = name == "ccache" || name == "sccache" || name == "distcc";
     return launcher && argv.size() > 1 ? argv[1] : argv[0];
 }
+
+// A project can have a .c file compiled as C++, and then CMake uses the compiler for that.
+bool is_c(const CompileCommand& c) { return fs::path(c.file).extension() == ".c" && fs::path(compiler_of(c.argv)).filename().string().find("++") == std::string::npos; }
 
 template <class Match>
 std::string last_flag(const std::vector<std::string>& argv, Match match) {
@@ -61,7 +62,7 @@ struct State {
 
 State contraction_state(const Setting& s, const CompileCommand& c, const FuseProbe& probe) {
     const std::string compiler = compiler_of(c.argv);
-    const bool c_language = is_c(c.file), wanted = last_flag(s.flags, [](const std::string&) { return true; }) != "-ffp-contract=off";
+    const bool c_language = is_c(c), wanted = last_flag(s.flags, [](const std::string&) { return true; }) != "-ffp-contract=off";
     auto flags = math_flags(c.argv);
     auto works = [&](const std::vector<std::string>& f) { return probe(compiler, f, c_language) == std::optional<bool>(wanted); };
     if (works(flags)) return {true, ""};
@@ -142,14 +143,14 @@ std::optional<bool> ask_compiler_to_fuse(const std::string& compiler, const std:
 
 std::string cxx_compiler_of(const std::vector<CompileCommand>& commands) {
     for (const auto& c : commands)
-        if (!is_c(c.file)) return compiler_of(c.argv);
+        if (!is_c(c)) return compiler_of(c.argv);
     return {};
 }
 
 std::set<std::string> cxx_compilers_of(const std::vector<CompileCommand>& commands) {
     std::set<std::string> all;
     for (const auto& c : commands)
-        if (!is_c(c.file)) all.insert(compiler_of(c.argv));
+        if (!is_c(c)) all.insert(compiler_of(c.argv));
     return all;
 }
 
@@ -187,7 +188,7 @@ Reach measure_reach(const Setting& setting, const std::vector<CompileCommand>& n
     for (const auto& c : normal) before[{c.file, c.output}] = &c;
     Reach r;
     for (const auto& c : changed) {
-        if (setting.id == SettingId::other_library && is_c(c.file)) continue;
+        if (setting.id == SettingId::other_library && is_c(c)) continue;
         ++r.files;
         if (setting.id == SettingId::other_compiler || setting.id == SettingId::other_machine) {
             // for another machine, Clang stays the same and only gets a flag

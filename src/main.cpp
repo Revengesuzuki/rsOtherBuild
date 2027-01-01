@@ -195,10 +195,15 @@ int run(int argc, char** argv) {
         }
         static const std::set<std::string> alone = {"--help", "--version", "--list", "--keep", "--fast", "--ccache", "--drop-objects", "--strict"};
         if (has_inline && alone.count(a) > 0) throw std::runtime_error(a + " takes no value.");
-        auto value = [&]() -> std::string {
+        auto given = [&]() -> std::string {
             if (has_inline) return inline_value;
             if (i + 1 >= args.size() || args[i + 1] == "--") throw std::runtime_error(a + " needs a value.");
             return args[++i];
+        };
+        auto value = [&] {
+            const std::string v = given();
+            if (v.empty()) throw std::runtime_error(a + " needs a value.");
+            return v;
         };
         auto setting = [&] {
             std::string v = value();
@@ -215,10 +220,7 @@ int run(int argc, char** argv) {
         else if (a == "--only") o.only.push_back(setting());
         else if (a == "--skip") o.skip.push_back(setting());
         else if (a == "--target") o.targets.push_back(value());
-        else if (a == "--work") {
-            o.work = value();
-            if (o.work.empty()) throw std::runtime_error("--work needs a folder.");
-        }
+        else if (a == "--work") o.work = value();
         else if (a == "--keep") o.keep = true;
         else if (a == "--fast") o.fast = true;
         else if (a == "--ccache") o.ccache = true;
@@ -243,6 +245,8 @@ int run(int argc, char** argv) {
     }
     if (o.source.empty()) throw std::runtime_error("Name the project folder to check. See --help.");
     if (!std::filesystem::is_regular_file(o.source / "CMakeLists.txt")) throw std::runtime_error("There is no CMakeLists.txt in " + o.source.string());
+    if (std::none_of(rsob::all_settings().begin(), rsob::all_settings().end(), [&](const rsob::Setting& s) { return (o.only.empty() || std::count(o.only.begin(), o.only.end(), s.name) > 0) && std::count(o.skip.begin(), o.skip.end(), s.name) == 0; }))
+        throw std::runtime_error("--only and --skip leave no setting to check.");
     // now, and not after an hour
     if (!json.empty()) {
         open_report(json, false);
@@ -267,6 +271,11 @@ int run(int argc, char** argv) {
 }  // namespace
 
 int main(int argc, char** argv) {
+    // Where one of these is closed, the next file that is opened would take its place and get our text.
+    for (int fd = open("/dev/null", O_RDWR); fd >= 0; fd = open("/dev/null", O_RDWR))
+        if (fd > 2) { close(fd); break; }
+    // These are for the make that has started us, and may tell it to build nothing or to ignore errors.
+    for (const char* name : {"MAKEFLAGS", "MFLAGS", "GNUMAKEFLAGS", "MAKELEVEL"}) unsetenv(name);
     rsob::install_signal_handlers();
     rsob::drop_relative_path_entries();
     try {
