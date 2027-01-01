@@ -182,6 +182,9 @@ static void reaches() {
     EXPECT_EQ(measure_reach(*find_setting("other-compiler"), db(""), db("", "/p/a.cpp", "/usr/bin/ccache /usr/bin/clang++"), "/usr/bin/clang", "/usr/bin/clang++", nullptr).applied, 1);
     EXPECT_EQ(measure_heap(db("-fsanitize=undefined")).applied, 1);
     EXPECT_EQ(measure_heap(db("-fsanitize=undefined,address")).applied, 0);
+    // every ending that CMake takes for C++ by itself
+    for (const char* end : {".C", ".CPP", ".cp", ".c++", ".cc", ".cpp", ".cxx", ".mpp", ".cppm", ".ccm", ".cxxm", ".c++m", ".ixx"})
+        EXPECT_EQ(parse_compile_db("[{\"directory\":\"/b\",\"command\":\"g++ -o a.o -c /p/a" + std::string(end) + "\",\"file\":\"/p/a" + end + "\"}]").size(), 1u);
     auto list = parse_compile_db(R"([{"directory":"/b","command":"g++ -DA=\\\"x\\\" -o a.o -c /p/a.cpp","file":"/p/a.cpp"},
         {"directory":"/b","arguments":["cc","-c","/p/b.c"],"file":"/p/b.c"},
         {"directory":"/b","command":"g++ -c /b/_deps/x/x.cc","file":"/b/_deps/x/x.cc"},

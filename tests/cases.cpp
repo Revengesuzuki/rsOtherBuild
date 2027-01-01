@@ -16,6 +16,7 @@
 #include "expect.h"
 #include "json.h"
 #include "process.h"
+#include "report.h"
 #include "settings.h"
 #include "text.h"
 
@@ -278,7 +279,7 @@ static const std::map<std::string, std::function<void()>> cases = {
         // fails, and otherwise it passes.
         std::string left_out = g.found("other-machine", "not_counted");
         if (const std::string its = "polymorphic:built with a sanitizer "; left_out.find(its) != std::string::npos) left_out.erase(left_out.find(its), its.size());
-        EXPECT_EQ(left_out, "by_hand:beyond the emulator cross:beyond the emulator traced:beyond the emulator traced_by_shell:beyond the emulator");
+        EXPECT_EQ(left_out, "by_hand:beyond the emulator by_hand_in_a_script:beyond the emulator cross:beyond the emulator sorted:beyond the emulator traced:beyond the emulator traced_by_shell:beyond the emulator");
         EXPECT(!g.json["complete"].boolean);
     }},
     {"other_machine_starts", [] {
@@ -385,6 +386,22 @@ static const std::map<std::string, std::function<void()>> cases = {
         rsob::run({{g_program, g_project, "--work", work.string(), "--only", other_char, "--json", file.string(), "--", "-DCASE=writes_the_report", "-DREPORT=" + file.string()}, {{"CXX", "g++"}, {"CC", "gcc"}}, {}, g_dir / "output.txt", 0});
         EXPECT_EQ(rsob::read_file(file), "mine\n");
         for (const auto& p : {file, precious, link, work}) fs::remove_all(p);
+    }},
+    {"ninja_says_nothing", [] {
+        // Ninja is asked what the build writes, so that nothing outside is replaced. Without an answer it builds nothing, and Make does.
+        const fs::path bin = g_dir / "bin";
+        fs::create_directories(bin);
+        std::ofstream(bin / "ninja") << "#!/bin/sh\nfor a; do [ \"$a\" = targets ] && exit 1; done\nexec " << rsob::find_program("ninja") << " \"$@\"\n";
+        fs::permissions(bin / "ninja", fs::perms::owner_all);
+        const std::string path = std::getenv("PATH");
+        setenv("PATH", (bin.string() + ":" + path).c_str(), 1);
+        Got g = check("clean", {"--only", other_char});
+        setenv("PATH", path.c_str(), 1);
+        EXPECT_EQ(g.code, 0);
+        EXPECT(!g.setting(other_char)["configure"].array.empty());
+        bool make = false;
+        for (const Json& word : g.setting(other_char)["configure"].array) make |= word.string == "Unix Makefiles";
+        EXPECT(make);
     }},
     {"clean", [] {
         Got g = check("clean", {"--strict"});
@@ -948,6 +965,16 @@ static const std::map<std::string, std::function<void()>> cases = {
         EXPECT_EQ(check("clean", {"-jx"}).code, 2);
         EXPECT_EQ(check("clean", {"--bogus"}).code, 2);
         EXPECT_EQ(check("clean", {"-j2", "--only=" + other_char}).code, 0);
+        EXPECT_EQ(check("clean", {"--keep=no", "--only", other_char}).code, 2);
+        EXPECT_EQ(check("clean", {"--only", other_char, "--json", (g_dir / "no-such-folder/r.json").string()}).code, 2);
+        EXPECT(rsob::read_file(g_dir / "output.txt").find("normal build") == std::string::npos);
+        // the work folder is made by the run, so a report may go there
+        fs::remove_all(g_dir / "new-work");
+        EXPECT_EQ(rsob::run({{g_program, g_project, "--only", other_char, "--work", (g_dir / "new-work").string(), "--json", (g_dir / "new-work/r.json").string(), "--", "-DCASE=clean"}, {}, {}, {}, 0}).code, 0);
+        EXPECT(fs::exists(g_dir / "new-work/r.json"));
+        // nobody reads the text, and the file is written all the same
+        rsob::run({{"sh", "-c", "\"$@\" | true", "sh", g_program, g_project, "--only", other_char, "--work", (g_dir / "new-work").string(), "--json", (g_dir / "unread.json").string(), "--", "-DCASE=clean"}, {}, {}, {}, 0});
+        EXPECT(fs::exists(g_dir / "unread.json"));
         // someone else's folder is left alone
         fs::path theirs = g_dir / "theirs";
         fs::create_directories(theirs);
@@ -1216,13 +1243,50 @@ static const std::map<std::string, std::function<void()>> cases = {
         }
     }},
     {"markdown", [] {
-        fs::path md = g_dir / "summary.md";
-        std::ofstream(md) << "before\n";
-        check("names", {"--only", other_char, "--markdown", md.string()});
+        const fs::path md = g_dir / "summary.md", source = g_dir / "main.cpp", link = g_dir / "link.md", work = g_dir / "md-work";
+        auto write = [](const fs::path& to, const std::string& text) { std::ofstream(to, std::ios::trunc) << text; };
+        // the summary of a job on GitHub is known by the variable that names it, and may hold text of other steps
+        auto start = [&](const fs::path& to, const std::string& job = {}, std::vector<std::string> more = {}) {
+            std::vector<std::string> c = {g_program, g_project, "--work", work.string(), "--only", other_char, "--markdown", to.string()};
+            c.insert(c.end(), more.begin(), more.end());
+            c.insert(c.end(), {"--", "-DCASE=names"});
+            return rsob::run({c, {{"CXX", "g++"}, {"CC", "gcc"}, {"GITHUB_STEP_SUMMARY", job}}, {}, g_dir / "output.txt", 0}).code;
+        };
+        write(source, "int main() {}\n");
+        for (const std::string& job : {std::string(), md.string()}) {
+            EXPECT_EQ(start(source, job), 2);
+            EXPECT_EQ(rsob::read_file(source), "int main() {}\n");
+            EXPECT(!fs::exists(work));  // it says so before anything is built
+        }
+        fs::create_symlink(source, link);
+        EXPECT_EQ(start(link), 2);
+        EXPECT_EQ(start(g_dir), 2);
+        EXPECT_EQ(start(g_dir / "no-such-folder/summary.md"), 2);
+        EXPECT(!fs::exists(work));
+        EXPECT_EQ(rsob::read_file(source), "int main() {}\n");
+
+        write(md, "before\n");
+        EXPECT_EQ(start(md, md.string()), 1);
         std::string s = rsob::read_file(md);
         EXPECT(s.rfind("before\n", 0) == 0);
         EXPECT(s.find("| `" + other_char + "` | 2 tests fail only here |") != std::string::npos);
         EXPECT(s.find("### a.b \\[x\\](1)+ $5 c\\|d fails with `" + other_char + "`") != std::string::npos);
+        // without that variable a new file, and a second summary behind the first
+        fs::remove(md);
+        EXPECT_EQ(start(md), 1);
+        const std::string once = rsob::read_file(md);
+        EXPECT_EQ(start(md), 1);
+        s = rsob::read_file(md);
+        EXPECT(s.rfind(once, 0) == 0 && s.size() > once.size() + 100);
+        // one file can't be both
+        fs::remove(md);
+        EXPECT_EQ(start(md, {}, {"--json", (g_dir / "./summary.md").string()}), 2);
+        EXPECT(!fs::exists(md));
+        EXPECT_EQ(start("/dev/null"), 1);
+
+        rsob::Report r;
+        r.error = "a &lt; b ~c~";
+        EXPECT(rsob::markdown_report(r).find("a \\&lt; b \\~c\\~") != std::string::npos);
     }},
 };
 
