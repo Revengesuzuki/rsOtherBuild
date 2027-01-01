@@ -254,7 +254,7 @@ std::string markdown_report(const Report& r) {
 }
 
 std::string json_report(const Report& r) {
-    std::string out = "{\n  \"version\": " + json_quote(RSOB_VERSION) + ",\n  \"source\": " + json_quote(r.source.string());
+    std::string out = "{\n  \"tool\": \"rsOtherBuild\",\n  \"version\": " + json_quote(RSOB_VERSION) + ",\n  \"source\": " + json_quote(r.source.string());
     if (!r.error.empty()) return out + ",\n  \"error\": " + json_quote(r.error) + "\n}\n";
     std::vector<std::string> steady;
     for (const auto& t : r.baseline.steady) steady.push_back(t.name);

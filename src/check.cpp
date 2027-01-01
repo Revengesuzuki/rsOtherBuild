@@ -34,6 +34,7 @@ constexpr const char* set_aside = "normal-set-aside";
 constexpr const char* changed_aside = "changed-set-aside";
 constexpr const char* library_control = "other-library-control";
 constexpr const char* machine_control = "other-machine-control";
+constexpr const char* keep_before_constructor = "-flifetime-dse=1";
 constexpr const char* in_emulator = ".rsotherbuild-program";  // behind the name of a program that a script stands in for
 
 // Fresh memory from the kernel is zero, so any other value comes from the C library.
@@ -654,6 +655,16 @@ private:
             case SettingId::stack_pattern:
                 if (!rsob::run({{cxx_, x.setting.flags[0], "-fsyntax-only", "-x", "c++", "/dev/null"}, {}, {}, {}, 60}).ok())
                     return gave_up(x, Status::not_available, "the compiler does not know " + x.setting.flags[0]);
+                // GCC takes it that nothing is left of what the memory held before a constructor ran. With -O2 it then
+                // drops the pattern in members that the constructor forgets.
+                // Clang does not do that and stops at the flag. Some projects name their compiler themselves.
+                {
+                    auto compilers = cxx_compilers_of(normal_db_);
+                    if (compilers.empty()) compilers.insert(cxx_);
+                    if (std::all_of(compilers.begin(), compilers.end(), [](const std::string& c) { return rsob::run({{c, keep_before_constructor, "-fsyntax-only", "-x", "c++", "/dev/null"}, {}, {}, {}, 60}).ok(); }))
+                        x.setting.cxxflags = {keep_before_constructor};
+                }
+                keeps_before_constructor_ = !x.setting.cxxflags.empty();
                 return false;
             case SettingId::contraction:
                 if (this_arch == Arch::x86_64 && !cpu_has({"fma", "avx2", "bmi1", "bmi2", "movbe", "f16c"})) return gave_up(x, Status::not_available, "this CPU has no fused multiply-add");
@@ -888,7 +899,7 @@ private:
         Tree t = base_;
         place(t, "together");
         std::vector<SettingResult> group;
-        std::vector<std::string> names, flags;
+        std::vector<std::string> names, flags, cxxflags;
         for (const Setting& s : all_settings()) {
             if (!wanted(s) || !s.rebuild || s.id == SettingId::other_compiler || s.id == SettingId::other_library || s.id == SettingId::other_machine) continue;
             // without asserts the tests would no longer notice what the other settings do
@@ -897,6 +908,7 @@ private:
             x.setting = s;
             if (unavailable(x, t)) continue;
             add(flags, s.flags);
+            add(cxxflags, x.setting.cxxflags);
             add(t.ldflags, x.setting.ldflags);
             names.push_back(s.name);
             group.push_back(std::move(x));
@@ -906,8 +918,9 @@ private:
         double t0 = now();
         add_before(t.cflags, flags);
         add_before(t.cxxflags, flags);
+        add_before(t.cxxflags, cxxflags);
         make_room(t);
-        bool ok = try_together(group, t, flags, base);
+        bool ok = try_together(group, t, flags, cxxflags, base);
         for (auto& x : group) {
             if (!ok) break;
             x.together = names;
@@ -921,7 +934,7 @@ private:
         if (!o_.keep) drop(t);
     }
 
-    bool try_together(std::vector<SettingResult>& group, Tree& t, const std::vector<std::string>& flags, const Baseline& base) const {
+    bool try_together(std::vector<SettingResult>& group, Tree& t, const std::vector<std::string>& flags, const std::vector<std::string>& cxxflags, const Baseline& base) const {
         // true if a flag was lost on the way, which the second route may cure
         auto measure = [&] {
             auto db = commands_of(t);
@@ -937,6 +950,7 @@ private:
         if (measure()) {
             make_room(t);
             t.config_flags = flags;
+            t.cxx_config_flags = cxxflags;
             if (!configure(t)) return false;
             measure();
         }
@@ -967,7 +981,7 @@ private:
             make_room(t);
             add_before(t.cflags, s.flags);
             add_before(t.cxxflags, s.flags);
-            add_before(t.cxxflags, s.cxxflags);
+            add_before(t.cxxflags, x.setting.cxxflags);
             add(t.ldflags, x.setting.ldflags);
             if (s.id == SettingId::other_machine) add_before(t.cmake_args, machine_args_);
             bool ok = configure(t);
@@ -975,10 +989,10 @@ private:
             auto measure = [&] { return measure_reach(s, normal_db_, commands_of(t), t.cc, t.cxx, ask_compiler_to_fuse); };
             if (ok && from_commands) {
                 x.reach = measure();
-                if (x.reach.applied == 0 && x.reach.missing > 0 && !(s.flags.empty() && s.cxxflags.empty())) {
+                if (x.reach.applied == 0 && x.reach.missing > 0 && !(s.flags.empty() && x.setting.cxxflags.empty())) {
                     make_room(t);
                     t.config_flags = s.flags;
-                    t.cxx_config_flags = s.cxxflags;
+                    t.cxx_config_flags = x.setting.cxxflags;
                     ok = configure(t);
                     if (ok) x.reach = measure();
                 }
@@ -1318,6 +1332,7 @@ private:
                 else if (a != "-MD" && a != "-MMD" && a.rfind("-fdeps-", 0) != 0) argv.push_back(a);
             }
             add(argv, {"-ftrivial-auto-var-init=zero", "-o", to.string()});
+            if (c_.keeps_before_constructor_) argv.push_back(keep_before_constructor);
             const ModuleFiles kept(copy_.dir / folder_of_target(o.file));
             auto compiles = [&] { return rsob::run({argv, copy_.build_env, o.folder, {}, std::max(1.0, end_ - now())}).ok(); };
             if (compiles()) return;
@@ -1642,6 +1657,7 @@ private:
     std::vector<std::string> machine_args_;  // for CMake, to build for the other machine
     bool starts_others_ = false;            // the system runs programs of the other machine when they are started
     std::optional<Tree> machine_control_;
+    bool keeps_before_constructor_ = false;  // stack-pattern has a second flag, for GCC
     std::map<std::string, SettingResult> cleared_;  // settled by together()
     double limit_ = 120;
 };

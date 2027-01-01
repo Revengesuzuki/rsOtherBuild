@@ -2,6 +2,7 @@
 #include <filesystem>
 #include <functional>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -19,6 +20,7 @@ struct CompileCommand {
 std::vector<CompileCommand> read_compile_db(const std::filesystem::path& build_dir);
 // The compiler of the first C++ file, or nothing.
 std::string cxx_compiler_of(const std::vector<CompileCommand>& commands);
+std::set<std::string> cxx_compilers_of(const std::vector<CompileCommand>& commands);
 std::vector<CompileCommand> parse_compile_db(std::string_view json);
 
 // Tells whether a compiler with these flags fuses a*b+c. Empty when it could not be asked.

@@ -146,6 +146,13 @@ std::string cxx_compiler_of(const std::vector<CompileCommand>& commands) {
     return {};
 }
 
+std::set<std::string> cxx_compilers_of(const std::vector<CompileCommand>& commands) {
+    std::set<std::string> all;
+    for (const auto& c : commands)
+        if (!is_c(c.file)) all.insert(compiler_of(c.argv));
+    return all;
+}
+
 std::vector<CompileCommand> parse_compile_db(std::string_view text) {
     std::vector<CompileCommand> out;
     Json db = Json::parse(text);

@@ -1,9 +1,13 @@
 #include <algorithm>
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
+#include <fcntl.h>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include "check.h"
 #include "process.h"
@@ -57,6 +61,65 @@ int number(const std::string& option, const std::string& v, int least) {
     long n = std::strtol(v.c_str(), &end, 10);
     if (v.empty() || *end || n < least || n > 1000000) throw std::runtime_error(option + " needs a whole number, at least " + std::to_string(least) + ".");
     return static_cast<int>(n);
+}
+
+// True for a report that --json has written. Version 3.0.0 and earlier had no line with the name of the tool,
+// and "version" and "source" alone are also how a package.json can begin.
+bool is_report(const std::string& text) {
+    size_t at = 0;
+    auto skip = [&](const std::string& s) {
+        if (text.compare(at, s.size(), s) != 0) return false;
+        at += s.size();
+        return true;
+    };
+    if (!skip("{\n")) return false;
+    if (skip("  \"tool\": \"rsOtherBuild\",\n")) return true;
+    if (!skip("  \"version\": \"")) return false;
+    at = text.find('\n', at);
+    if (at == text.npos || !skip("\n  \"source\": \"")) return false;
+    at = text.find('\n', at);
+    return at != text.npos && (skip("\n  \"complete\": true,\n  \"findings\": ") || skip("\n  \"complete\": false,\n  \"findings\": ")) && text.find("\n  \"source_copied\": ", at) != text.npos;
+}
+
+// Opens the file for --json, or says why it is left alone. Only a report, an empty file or a device like /dev/null is
+// written over. A link is not followed, unless it leads to a pipe or a device, as /dev/stdout does.
+int open_report(const std::string& path, bool create) {
+    const std::string other = " Name another file with --json.";
+    struct stat info = {};
+    const bool there = stat(path.c_str(), &info) == 0;
+    if (there && S_ISDIR(info.st_mode)) throw std::runtime_error(path + " is a folder." + other);
+    if (there && (S_ISCHR(info.st_mode) || S_ISFIFO(info.st_mode))) return create ? open(path.c_str(), O_WRONLY | O_CLOEXEC) : -1;
+    struct stat itself = {};
+    if (lstat(path.c_str(), &itself) != 0) {
+        // O_EXCL, in case something has just been put there
+        return create ? open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0666) : -1;
+    }
+    if (S_ISLNK(itself.st_mode)) throw std::runtime_error(path + " is a link, and the report does not go through links." + other);
+    if (!S_ISREG(itself.st_mode)) throw std::runtime_error(path + " is not an ordinary file." + other);
+    const int fd = open(path.c_str(), (create ? O_RDWR : O_RDONLY) | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) throw std::runtime_error("Could not open " + path + "." + other);
+    std::string start(65536, '\0');
+    const ssize_t n = pread(fd, start.data(), start.size(), 0);
+    start.resize(n > 0 ? static_cast<size_t>(n) : 0);
+    if (n < 0 || (n > 0 && !is_report(start))) {
+        close(fd);
+        throw std::runtime_error(path + " exists and is not a report of rsotherbuild, so it is left as it is." + other);
+    }
+    if (create && ftruncate(fd, 0) == 0) return fd;
+    close(fd);
+    return -1;
+}
+
+void write_report(const std::string& path, const std::string& text) {
+    const int fd = open_report(path, true);
+    size_t done = 0;
+    while (fd >= 0 && done < text.size()) {
+        const ssize_t n = write(fd, text.data() + done, text.size() - done);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) break;
+        done += static_cast<size_t>(n);
+    }
+    if (fd < 0 || close(fd) != 0 || done < text.size()) throw std::runtime_error("Could not write " + path);
 }
 
 void check_cmake() {
@@ -138,18 +201,18 @@ int run(int argc, char** argv) {
     }
     if (o.source.empty()) throw std::runtime_error("Name the project folder to check. See --help.");
     if (!std::filesystem::is_regular_file(o.source / "CMakeLists.txt")) throw std::runtime_error("There is no CMakeLists.txt in " + o.source.string());
+    if (!json.empty()) open_report(json, false);  // now, and not after an hour
     check_cmake();
 
     rsob::Report r = rsob::check(o, [](const std::string& step) { std::cerr << "rsotherbuild: " << step << std::endl; });
     std::cout << rsob::text_report(r);
-    auto save = [](const std::string& path, const std::string& text, std::ios::openmode mode) {
-        std::ofstream f(path, mode);
-        f << text;
+    if (!json.empty()) write_report(json, rsob::json_report(r));
+    if (!markdown.empty()) {
+        std::ofstream f(markdown, std::ios::app);
+        f << rsob::markdown_report(r);
         f.close();
-        if (!f) throw std::runtime_error("Could not write " + path);
-    };
-    if (!json.empty()) save(json, rsob::json_report(r), std::ios::trunc);
-    if (!markdown.empty()) save(markdown, rsob::markdown_report(r), std::ios::app);
+        if (!f) throw std::runtime_error("Could not write " + markdown);
+    }
     if (!r.error.empty()) return 2;
     if (r.findings() > 0) return 1;
     return strict && !r.complete() ? 3 : 0;
