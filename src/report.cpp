@@ -179,7 +179,7 @@ std::string plain(const std::string& s) {
     std::string out;
     for (char c : s) {
         if (c == '\n') { out += ' '; continue; }
-        if (std::string("\\|<>*_`[]").find(c) != std::string::npos) out += '\\';
+        if (std::string("\\|<>*_`[]&~").find(c) != std::string::npos) out += '\\';
         out += c;
     }
     return out;
@@ -234,7 +234,7 @@ std::string text_report(const Report& r) {
 }
 
 std::string markdown_report(const Report& r) {
-    std::string out = "## rsOtherBuild\n\n";
+    std::string out = markdown_heading;
     if (!r.error.empty()) return printable(out + plain(r.error) + "\n");
     out += plain(summary(r)) + " " + plain(normal_line(r)) + (!r.copied || r.build_inside || !r.in_source.empty() ? " " + plain(in_source_line(r)) : "") + "\n\n| Setting | Result |\n|---|---|\n";
     for (const auto& s : r.settings) out += "| `" + s.setting.name + "` | " + plain(result_line(s)) + " |\n";

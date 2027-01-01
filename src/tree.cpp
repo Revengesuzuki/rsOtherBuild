@@ -251,7 +251,10 @@ std::vector<fs::path> Tree::will_write_into_source(const Targets& known, const f
         else if (!inside(file, real_root)) elsewhere.push_back(file);
     };
     if (generator == "Ninja") {
-        for (const auto& line : split_lines(capture({"ninja", "-C", dir.string(), "-t", "targets", "all"}))) {
+        const std::string all = capture({"ninja", "-C", dir.string(), "-t", "targets", "all"});
+        // without this list, a file outside of the work folder could be replaced unnoticed
+        if (all.empty()) throw std::runtime_error("Ninja did not say what the build writes, so nothing was built.");
+        for (const auto& line : split_lines(all)) {
             size_t colon = line.rfind(": ");
             if (colon != line.npos && line.compare(colon, line.npos, ": phony") != 0) look_at(line.substr(0, colon));
         }

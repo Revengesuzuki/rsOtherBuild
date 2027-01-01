@@ -160,7 +160,7 @@ std::vector<CompileCommand> parse_compile_db(std::string_view text) {
         CompileCommand c;
         c.file = e["file"].string;
         std::string ext = fs::path(c.file).extension().string();
-        static const std::set<std::string> known = {".c", ".C", ".cc", ".cpp", ".cxx", ".c++", ".cppm", ".ixx"};
+        static const std::set<std::string> known = {".c", ".C", ".CPP", ".cp", ".cc", ".cpp", ".cxx", ".c++", ".mpp", ".cppm", ".ccm", ".cxxm", ".c++m", ".ixx"};
         if (!known.count(ext) || c.file.find("/_deps/") != std::string::npos) continue;
         if (e["arguments"].type == Json::Type::array)
             for (const Json& a : e["arguments"].array) c.argv.push_back(a.string);

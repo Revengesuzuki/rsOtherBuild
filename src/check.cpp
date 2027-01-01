@@ -491,7 +491,15 @@ private:
         }
         std::vector<fs::path> elsewhere;
         targets_ = base_.read_targets();
-        auto will_be_made = base_.will_write_into_source(targets_, copies_ ? base_.dir : work_, elsewhere);
+        std::vector<fs::path> will_be_made;
+        try {
+            will_be_made = base_.will_write_into_source(targets_, copies_ ? base_.dir : work_, elsewhere);
+        } catch (const std::runtime_error&) {
+            if (base_.generator != "Ninja" || find_program("make").empty()) throw;
+            base_.generator = "Unix Makefiles";
+            remove_logs();
+            return normal(r);
+        }
         if (!elsewhere.empty()) {
             r.error = "The project puts " + elsewhere.front().string() + " outside of its folder. Every changed build would replace that, so nothing was built.";
             return false;
@@ -788,15 +796,17 @@ private:
         return false;
     }
 
-    // A script takes the place of the program, so that it runs in the emulator whoever starts it. A program with a
-    // version is a link to the real one. Nothing outside of the build is touched.
+    // A script takes the place of the program, so that it runs in the emulator whoever starts it. Nothing outside of the
+    // build is touched.
     void put_in_emulator(const Tree& t, const fs::path& program) const {
         std::error_code ec;
         const fs::path real = fs::canonical(program, ec), root = fs::canonical(t.root);
         if (ec || std::mismatch(root.begin(), root.end(), real.begin(), real.end()).first != root.end() || !fs::is_regular_file(real)) return;
         // some tests name a library as an argument, and that has to stay
-        const std::string head = start_of(real);
-        if (head.compare(0, 4, "\x7f" "ELF") != 0 || real.extension() == in_emulator || (fs::status(real).permissions() & fs::perms::owner_exec) == fs::perms::none || real.filename().string().find(".so") != std::string::npos) return;
+        const std::string head = start_of(real), name = real.filename().string();
+        const size_t so = name.rfind(".so");
+        const bool library = so != name.npos && name.find_first_not_of(".0123456789", so + 3) == name.npos;
+        if (head.compare(0, 4, "\x7f" "ELF") != 0 || real.extension() == in_emulator || (fs::status(real).permissions() & fs::perms::owner_exec) == fs::perms::none || library) return;
         const fs::path moved = real.string() + in_emulator;
         fs::rename(real, moved);
         std::ofstream(real) << "#!/bin/sh\nexec " << shell_quote(own_emulator_) << " -L / -0 \"$0\" " << shell_quote(moved.string()) << " \"$@\"\n";
@@ -816,9 +826,11 @@ private:
         say_("other-machine: a build for this machine, to try the emulator with");
         if (configure(t)) {
             t.build();
-            for (const auto& [id, target] : targets_)
-                if (target.type == "EXECUTABLE")
-                    for (const auto& file : target.files) put_in_emulator(t, t.dir / file);
+            // every program, since a test may start one that no target of CMake makes
+            std::vector<fs::path> files;
+            for (const auto& e : fs::recursive_directory_iterator(t.root, fs::directory_options::skip_permission_denied))
+                if (e.is_regular_file() && !e.is_symlink()) files.push_back(e.path());
+            for (const auto& file : files) put_in_emulator(t, file);
         }
         machine_control_ = t;
         return *machine_control_;
@@ -870,11 +882,7 @@ private:
     void ask_the_emulator(Finding& f, const std::vector<TestResult>& changed, double limit) {
         const bool slow = f.kind == Kind::too_slow;
         if (!is_finding(f.kind) && !slow) return;
-        const Tree& control = build_machine_control();
-        // a program that no target makes
-        for (const auto& word : control.words_of(f.test))
-            if (fs::path(word).is_absolute()) put_in_emulator(control, word);
-        const auto got = repeat(control, {}, f.test, limit);
+        const auto got = repeat(build_machine_control(), {}, f.test, limit);
         for (const auto& r : got) {
             f.emulator_passed += r.outcome == Outcome::passed;
             f.emulator_seconds = std::max(f.emulator_seconds, r.seconds);

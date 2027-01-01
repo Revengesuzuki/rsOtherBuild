@@ -17,6 +17,7 @@ namespace rsob {
 namespace {
 
 volatile sig_atomic_t g_child = 0;
+bool g_keep_pipe_signal = false;  // whether our own parent ignores it, and children are to do the same
 char g_temp[4][32] = {};  // names of the temporary files there are now
 
 // Ninja starts each step in a process group of its own and stops them all if it is asked to end. So the group
@@ -88,6 +89,8 @@ void install_signal_handlers() {
     }
     // where a parent process ignores this one, the exit codes of our own children are lost
     signal(SIGCHLD, SIG_DFL);
+    // if nobody reads what we print any more, the files for --json and --markdown are written all the same
+    g_keep_pipe_signal = signal(SIGPIPE, SIG_IGN) == SIG_IGN;
 }
 
 Exit run(const Command& c) {
@@ -115,6 +118,7 @@ Exit run(const Command& c) {
         dup2(out, 2);
         if (!cwd.empty() && chdir(cwd.c_str()) != 0) _exit(127);
         for (int s : {SIGINT, SIGTERM, SIGHUP, SIGQUIT}) signal(s, SIG_DFL);
+        if (!g_keep_pipe_signal) signal(SIGPIPE, SIG_DFL);
         execvpe(args[0], args.data(), envp.data());
         _exit(127);
     }
